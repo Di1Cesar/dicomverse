@@ -20,7 +20,13 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_DOWNSAMPLE = 1
 DEFAULT_STEP_SIZE = 1
 DEFAULT_SMOOTH = 5
-DEFAULT_DECIMATE = 500_000
+# A malha crua (Marching Cubes em resolução nativa) de uma série grande fica
+# na casa de 4-5 milhões de triângulos — o teto antigo de 500k cortava mais
+# de 80% disso, perdendo bastante detalhe fino de osso. Decimação em si não
+# fica muito mais lenta com um teto maior (o custo é dominado pela etapa
+# inicial de colapso de arestas, não pela contagem final mantida), então o
+# ganho de detalhe compensa o arquivo .glb maior.
+DEFAULT_DECIMATE = 2_000_000
 DEFAULT_MIN_COMPONENT_FACES = 150
 # Borrão Gaussiano leve no volume HU antes do Marching Cubes — sem isso,
 # ruído quântico de TC perto de limiares "moles" (tecido mole ~40 HU) vira uma
