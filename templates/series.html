@@ -69,6 +69,16 @@
           <button type="button" class="lb-tool-btn" data-preset="brain">Cérebro</button>
         </div>
         <button type="button" class="lb-tool-btn" id="lb-clear-annotations">Limpar medições</button>
+        <div class="lb-toolbar-group" role="group" aria-label="Análise por IA">
+          <button type="button" class="lb-tool-btn" id="lb-fracture-btn">Detectar fratura (IA)</button>
+        </div>
+      </div>
+      <div class="lb-fracture-panel" id="lb-fracture-panel" hidden>
+        <div class="lb-fracture-header">
+          <strong>Detecção de fratura</strong>
+          <button type="button" class="lb-tool-btn" id="lb-fracture-close">Fechar</button>
+        </div>
+        <div class="lb-fracture-body" id="lb-fracture-body"></div>
       </div>
       <p class="lb-hint" id="lb-hint">arraste = brilho/contraste &middot; roda do mouse = navega cortes &middot; botão direito = zoom &middot; Delete = apaga medição selecionada</p>
     </div>
@@ -412,6 +422,65 @@
       if (!lightbox.hidden && csReady && !csElement.hidden) {
         cs.renderingEngine.resize(true, true);
       }
+    });
+
+    // Detecção de fratura via workflow externo (Roboflow, ver
+    // app/fracture_detection.py). Roda sob demanda, sobre o corte atual
+    // (PNG já renderizado no servidor) — não é algo automático nem cacheado
+    // localmente, cada clique é uma chamada nova ao serviço.
+    const fracturePanel = document.getElementById('lb-fracture-panel');
+    const fractureBody = document.getElementById('lb-fracture-body');
+
+    function renderFractureResult(body) {
+      fractureBody.innerHTML = '';
+      const predictions = body.predictions || [];
+      if (predictions.length) {
+        const list = document.createElement('ul');
+        list.className = 'lb-fracture-list';
+        predictions.forEach((pred) => {
+          const li = document.createElement('li');
+          const confidence = typeof pred.confidence === 'number'
+            ? `${(pred.confidence * 100).toFixed(1)}%`
+            : pred.confidence;
+          li.textContent = `${pred.class} — ${confidence}`;
+          list.append(li);
+        });
+        fractureBody.append(list);
+      } else {
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.textContent = 'Nenhuma predição no formato esperado (class/confidence) — resposta bruta abaixo.';
+        fractureBody.append(p);
+      }
+
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Resposta bruta (JSON)';
+      const pre = document.createElement('pre');
+      pre.textContent = JSON.stringify(body.result, null, 2);
+      details.append(summary, pre);
+      fractureBody.append(details);
+    }
+
+    document.getElementById('lb-fracture-btn').addEventListener('click', async () => {
+      setToolbarOpen(false);
+      fracturePanel.hidden = false;
+      fractureBody.textContent = 'Consultando o modelo…';
+      try {
+        const res = await fetch(`/series/${seriesId}/fracture/${current}`);
+        const body = await res.json();
+        if (!res.ok) {
+          fractureBody.textContent = body.error || `Erro HTTP ${res.status}`;
+          return;
+        }
+        renderFractureResult(body);
+      } catch (err) {
+        fractureBody.textContent = `Falha ao consultar: ${err.message}`;
+      }
+    });
+
+    document.getElementById('lb-fracture-close').addEventListener('click', () => {
+      fracturePanel.hidden = true;
     });
 
     // Geração de PDF roda em background no servidor (ver app/jobs.py) para

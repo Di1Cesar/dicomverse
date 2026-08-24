@@ -11,7 +11,7 @@ from pathlib import Path
 
 from pipeline.dicom_to_mesh import PRESETS
 
-from . import auth, db, dicom_utils, mesh_utils, pdf_utils, upload_utils, volume_utils
+from . import auth, db, dicom_utils, fracture_detection, mesh_utils, pdf_utils, upload_utils, volume_utils
 
 _SECRET_KEY_FILE = Path(__file__).resolve().parent.parent / ".secret_key"
 
@@ -123,6 +123,35 @@ def create_app() -> Flask:
             abort(404)
         data = dicom_utils.get_or_build_png(f"{series_id}/thumb-{index}", series.files[index], max_size=220)
         return Response(data, mimetype="image/png")
+
+    @app.get("/series/<series_id>/fracture/<int:index>")
+    def series_fracture_detect(series_id, index):
+        series = dicom_utils.get_series(series_id, auth.current_clinic_id())
+        if series is None or not (0 <= index < len(series.files)):
+            abort(404)
+        if not fracture_detection.is_configured():
+            return (
+                jsonify(
+                    error=(
+                        "Detecção de fratura não configurada neste servidor "
+                        "(defina ROBOFLOW_API_KEY, ROBOFLOW_WORKSPACE e ROBOFLOW_WORKFLOW_ID)."
+                    )
+                ),
+                503,
+            )
+
+        cache_key = f"{series_id}/full-{index}"
+        dicom_utils.get_or_build_png(cache_key, series.files[index])
+        image_path = dicom_utils.RENDER_CACHE_DIR / f"{cache_key}.png"
+
+        try:
+            result = fracture_detection.detect_fracture(image_path)
+        except fracture_detection.FractureDetectionUnavailable as exc:
+            return jsonify(error=str(exc)), 503
+        except Exception as exc:  # erro de rede/API do Roboflow, fora do nosso controle
+            return jsonify(error=f"Falha ao consultar o Roboflow: {exc}"), 502
+
+        return jsonify(result=result, predictions=fracture_detection.extract_predictions(result))
 
     @app.get("/series/<series_id>/pdf/status")
     def series_pdf_status(series_id):

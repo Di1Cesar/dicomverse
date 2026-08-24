@@ -545,6 +545,46 @@ main {
 .lb-tool-btn:hover { border-color: var(--accent); color: var(--accent); }
 .lb-tool-btn.is-active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
+.lb-fracture-panel {
+  position: absolute;
+  bottom: 46px;
+  left: 10px;
+  width: min(340px, 40vw);
+  max-height: 45vh;
+  overflow-y: auto;
+  background: rgba(10, 11, 15, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  pointer-events: auto;
+  font-size: 0.8rem;
+}
+.lb-fracture-panel[hidden] { display: none; }
+
+.lb-fracture-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lb-fracture-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+.lb-fracture-list li { margin-bottom: 2px; }
+
+.lb-fracture-body details { color: var(--muted); }
+.lb-fracture-body summary { cursor: pointer; }
+.lb-fracture-body pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.72rem;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
 .lb-close, .lb-nav {
   position: absolute;
   background: rgba(255, 255, 255, 0.08);

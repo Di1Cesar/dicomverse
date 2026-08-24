@@ -122,6 +122,23 @@ Ficou de fora de propósito nesta primeira versão:
   exigiria uma tela de "processando..." nova, não só reusar o polling que já
   existe pra artefato de série já existente.
 
+## 7. Detecção de fratura via IA (Roboflow)
+
+Botão "Detectar fratura (IA)" no visualizador ([app/fracture_detection.py](app/fracture_detection.py))
+manda o corte atual (PNG já renderizado) pra um workflow externo do
+Roboflow e mostra o resultado. Desativado por padrão — precisa de
+`ROBOFLOW_API_KEY`/`ROBOFLOW_WORKSPACE`/`ROBOFLOW_WORKFLOW_ID` (ver README).
+Fica de fora de propósito nesta primeira versão:
+
+- **Sem overlay das caixas delimitadoras sobre a imagem.** O resultado é
+  mostrado como lista de classe+confiança (best-effort, parseado do JSON
+  cru) e o JSON bruto, não desenhado sobre o Cornerstone — não valida
+  ainda o schema exato de saída do workflow configurado na conta.
+- **Sem cache.** Cada clique é uma chamada nova à API do Roboflow (custo/
+  latência), diferente do PDF/malha que ficam em `cache/`.
+- **Sem indicação visual de "só funciona com credencial configurada"** na
+  UI antes do clique — o usuário só descobre que está desativado ao tentar.
+
 ---
 
 **Sugestão de ordem de ataque:** (1) `git init` + primeiro commit — é grátis

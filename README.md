@@ -118,6 +118,28 @@ Sem isso não tem como entrar — não existe autocadastro de propósito (ver
 Pede a senha interativamente (com confirmação). `<id>` é um slug (ex.:
 `clinica-sao-lucas`) — também vira o nome da pasta em `uploads/`.
 
+### Detecção de fratura (opcional)
+
+Botão "Detectar fratura (IA)" na barra de ferramentas do visualizador roda o
+corte atual contra um workflow externo do
+[Roboflow](https://roboflow.com/) (`inference-sdk`). Serviço de terceiros —
+exige conta e credenciais próprias, então fica desativado por padrão (a
+rota devolve 503 com uma mensagem explicando o que falta). Para habilitar:
+
+```powershell
+$env:ROBOFLOW_API_KEY = "sua-api-key"
+$env:ROBOFLOW_WORKSPACE = "seu-workspace"
+$env:ROBOFLOW_WORKFLOW_ID = "seu-workflow-id"
+.venv\Scripts\python.exe run.py --dev
+```
+
+Nunca commitar a API key — só via variável de ambiente. O resultado
+exibido é best-effort: o parser (`app.fracture_detection.extract_predictions`)
+procura por entradas `class`/`confidence` em qualquer lugar da resposta, já
+que a saída de um workflow do Roboflow depende de como ele foi montado na
+conta; o JSON bruto sempre fica disponível no painel para os casos em que
+esse formato não bate.
+
 ## Testes
 
 ```powershell
