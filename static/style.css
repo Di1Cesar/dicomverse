@@ -262,14 +262,20 @@ main {
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
+  text-decoration: none;
+  color: var(--text);
   transition: transform 0.1s ease, border-color 0.1s ease;
 }
 .series-card:hover { transform: translateY(-2px); border-color: var(--accent); }
 
+/* Envios têm botão de excluir, então .series-card vira um <div> com um <a>
+   interno (.series-card-link) só ao redor da parte clicável; séries de
+   exemplo continuam sendo a própria <a class="series-card">, então as
+   regras acima (cor/sublinhado) precisam valer nos dois casos. */
 .series-card-link {
   display: block;
   text-decoration: none;
-  color: var(--text);
+  color: inherit;
 }
 
 .series-card-delete {
@@ -527,4 +533,62 @@ main {
   transform: translateX(-50%);
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* ---------- mobile ---------- */
+@media (max-width: 768px) {
+  .topbar { padding: 14px 16px; }
+  main { padding: 16px 16px 48px; }
+
+  .patient-card, .series-header {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 16px;
+  }
+
+  .header-actions, #upload-form .header-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .header-actions .btn,
+  .header-actions button {
+    text-align: center;
+    width: 100%;
+  }
+
+  .section-title-row { flex-direction: column; align-items: stretch; }
+  .section-title-row .btn { width: 100%; text-align: center; }
+
+  .series-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .thumb-grid { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+
+  .dropzone { padding: 32px 16px; }
+  #upload-form { align-items: stretch; }
+  #upload-form .btn { width: 100%; text-align: center; }
+
+  .mesh-controls { padding: 12px 14px; }
+  .volume-canvas { height: 60vh; }
+
+  /* No lightbox, prioriza a imagem: HUD e toolbar ficam mais compactos e a
+     barra de ferramentas some do primeiro plano (ainda acessível rolando),
+     para não cobrir boa parte de uma tela pequena. */
+  .lb-cs-element { width: 94vw; height: 60vh; }
+  .lb-hud { font-size: 0.72rem; padding: 5px 8px; gap: 6px; }
+  .lb-toolbar {
+    top: auto;
+    bottom: 46px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: 94vw;
+    max-height: 30vh;
+    overflow-y: auto;
+    justify-content: center;
+  }
+  .lb-hint { display: none; }
+  .lb-close { top: 10px; right: 10px; width: 40px; height: 40px; }
+  .lb-nav { width: 44px; height: 44px; font-size: 1.6rem; }
+  .lb-prev { left: 6px; }
+  .lb-next { right: 6px; }
+  .lb-caption { bottom: 8px; font-size: 0.78rem; }
 }
