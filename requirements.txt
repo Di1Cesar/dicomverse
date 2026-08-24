@@ -11,3 +11,4 @@ scikit-image==0.26.0
 scipy==1.18.0
 trimesh==5.0.0
 fast-simplification==0.2.0
+waitress==3.0.2

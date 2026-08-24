@@ -107,6 +107,22 @@
       return `/series/${seriesId}/mesh.glb?${params.toString()}`;
     }
 
+    // A geração da malha (Marching Cubes) roda em background no servidor
+    // (ver app/jobs.py) em vez de segurar a conexão HTTP presa durante todo o
+    // processamento — fazemos polling do status e só buscamos o .glb quando
+    // já está pronto (cache hit rápido nesse ponto).
+    async function waitForMeshReady(preset, threshold) {
+      const params = meshQueryParams(preset, threshold);
+      for (;;) {
+        const res = await fetch(`/series/${seriesId}/mesh-status.json?${params.toString()}`);
+        if (!res.ok) return; // deixa o fetch do .glb reportar o erro
+        const { ready } = await res.json();
+        if (ready) return;
+        loadingEl.textContent = 'Gerando malha 3D (Marching Cubes)… pode levar alguns segundos';
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+
     async function fetchMeshStats(preset, threshold) {
       const params = meshQueryParams(preset, threshold);
       try {
@@ -153,6 +169,7 @@
       downloadLink.href = meshUrl(preset, threshold, { download: true });
 
       try {
+        await waitForMeshReady(preset, threshold);
         const res = await fetch(url);
         if (!res.ok) {
           let message = `Erro HTTP ${res.status}`;

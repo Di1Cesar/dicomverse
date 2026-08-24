@@ -42,7 +42,13 @@
   <div class="section-title-row">
     <h2 class="section-title">Estudo de exemplo</h2>
     {% if sample_series %}
-      <a class="btn btn-secondary" href="{{ url_for('study_pdf') }}">Baixar PDF do estudo completo</a>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        id="study-pdf-btn"
+        data-status-url="{{ url_for('study_pdf_status') }}"
+        data-download-url="{{ url_for('study_pdf') }}"
+      >Baixar PDF do estudo completo</button>
     {% endif %}
   </div>
   <p class="muted" style="margin-top:-8px">
@@ -69,4 +75,29 @@
       <p>Nenhuma série DICOM encontrada em <code>assets/pacients</code>.</p>
     {% endfor %}
   </section>
+
+  <script type="module">
+    const studyPdfBtn = document.getElementById('study-pdf-btn');
+    if (studyPdfBtn) {
+      studyPdfBtn.addEventListener('click', async () => {
+        const originalText = studyPdfBtn.textContent;
+        studyPdfBtn.disabled = true;
+        try {
+          let ready = false;
+          while (!ready) {
+            const res = await fetch(studyPdfBtn.dataset.statusUrl);
+            ({ ready } = await res.json());
+            if (!ready) {
+              studyPdfBtn.textContent = 'Gerando PDF… pode levar até 1 minuto';
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+            }
+          }
+          window.location.href = studyPdfBtn.dataset.downloadUrl;
+        } finally {
+          studyPdfBtn.disabled = false;
+          studyPdfBtn.textContent = originalText;
+        }
+      });
+    }
+  </script>
 {% endblock %}

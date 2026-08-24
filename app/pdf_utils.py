@@ -8,12 +8,14 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 
-from . import dicom_utils
+from . import dicom_utils, jobs
 from .dicom_utils import SeriesInfo
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CACHE_DIR = BASE_DIR / "cache" / "pdfs"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+STUDY_PDF_FILENAME = "estudo-completo.pdf"
 
 
 def _draw_header_footer(c: canvas.Canvas, series: SeriesInfo, index: int, page_w: float, page_h: float) -> None:
@@ -96,9 +98,32 @@ def build_study_pdf(all_series: list[SeriesInfo]) -> bytes:
 
 
 def get_or_build_study_pdf(all_series: list[SeriesInfo], force: bool = False) -> bytes:
-    cache_path = CACHE_DIR / "estudo-completo.pdf"
+    cache_path = CACHE_DIR / STUDY_PDF_FILENAME
     if cache_path.exists() and not force:
         return cache_path.read_bytes()
     data = build_study_pdf(all_series)
     cache_path.write_bytes(data)
     return data
+
+
+def is_series_pdf_cached(series: SeriesInfo) -> bool:
+    return (CACHE_DIR / f"{series.series_id}.pdf").exists()
+
+
+def start_series_pdf_build(series: SeriesInfo) -> None:
+    """Dispara a geração do PDF em background se ainda não estiver cacheado
+    nem em andamento. Não bloqueia — chamada pela rota de status, que o
+    frontend faz polling até is_series_pdf_cached() virar True."""
+    if is_series_pdf_cached(series):
+        return
+    jobs.start_once(f"pdf-series-{series.series_id}", lambda: get_or_build_series_pdf(series))
+
+
+def is_study_pdf_cached() -> bool:
+    return (CACHE_DIR / STUDY_PDF_FILENAME).exists()
+
+
+def start_study_pdf_build(all_series: list[SeriesInfo]) -> None:
+    if is_study_pdf_cached():
+        return
+    jobs.start_once("pdf-study", lambda: get_or_build_study_pdf(all_series))

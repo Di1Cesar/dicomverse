@@ -14,7 +14,13 @@
     <div class="header-actions">
       <a class="btn btn-secondary" href="{{ url_for('series_volume_view', series_id=series.series_id) }}">Pilha de cortes em 3D</a>
       <a class="btn btn-secondary" href="{{ url_for('series_reconstruction_view', series_id=series.series_id) }}">Reconstrução 3D (isosuperfície)</a>
-      <a class="btn btn-primary" href="{{ url_for('series_pdf', series_id=series.series_id) }}">Baixar PDF desta série</a>
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="pdf-btn"
+        data-status-url="{{ url_for('series_pdf_status', series_id=series.series_id) }}"
+        data-download-url="{{ url_for('series_pdf', series_id=series.series_id) }}"
+      >Baixar PDF desta série</button>
       {% if series.is_upload %}
         <form
           method="post"
@@ -28,16 +34,7 @@
     </div>
   </section>
 
-  <p class="muted" id="thumb-progress"></p>
-
-  <section class="thumb-grid" id="thumb-grid" data-series="{{ series.series_id }}" data-count="{{ series.file_count }}">
-    {% for i in range(series.file_count) %}
-      <button class="thumb thumb-pending" data-index="{{ i }}">
-        <img data-src="{{ url_for('series_thumb', series_id=series.series_id, index=i) }}" alt="Imagem {{ i + 1 }}">
-        <span>{{ i + 1 }}</span>
-      </button>
-    {% endfor %}
-  </section>
+  <section class="thumb-grid" id="thumb-grid" data-series="{{ series.series_id }}" data-count="{{ series.file_count }}"></section>
 
   <div class="lightbox" id="lightbox" hidden>
     <button class="lb-close" id="lb-close" aria-label="Fechar">&times;</button>
@@ -73,45 +70,108 @@
   </div>
 
   <script type="module">
-    const seriesId = document.getElementById('thumb-grid').dataset.series;
-    const count = parseInt(document.getElementById('thumb-grid').dataset.count, 10);
+    const grid = document.getElementById('thumb-grid');
+    const seriesId = grid.dataset.series;
+    const count = parseInt(grid.dataset.count, 10);
     const lightbox = document.getElementById('lightbox');
     const lbImage = document.getElementById('lb-image');
     const lbCaption = document.getElementById('lb-caption');
-    const progressEl = document.getElementById('thumb-progress');
     let current = 0;
 
-    // Lazy-load: só busca a miniatura quando ela chega perto da área visível.
-    // Para séries grandes (ex.: 267 imagens), evita esperar o backend gerar
-    // todas as miniaturas antes de poder ver as primeiras.
-    let loaded = 0;
-    function loadThumb(button) {
-      const img = button.querySelector('img');
-      if (img.dataset.loaded) return;
-      img.dataset.loaded = '1';
-      img.addEventListener('load', onThumbSettled, { once: true });
-      img.addEventListener('error', onThumbSettled, { once: true });
-      img.src = img.dataset.src;
+    // Grade virtualizada: para uma série de milhares de cortes, renderizar um
+    // <button> por imagem de uma vez deixaria o DOM pesado à toa. Em vez
+    // disso só existem no DOM os botões das linhas visíveis (+ overscan);
+    // dois "spacers" (grid-column: 1 / -1) ocupam o espaço das linhas de fora
+    // para o scroll da página continuar do tamanho certo.
+    const ROW_OVERSCAN = 3;
 
-      function onThumbSettled() {
-        button.classList.remove('thumb-pending');
-        loaded += 1;
-        progressEl.textContent = loaded < count ? `${loaded}/${count} miniaturas carregadas` : '';
-      }
+    const topSpacer = document.createElement('div');
+    topSpacer.className = 'thumb-grid-spacer';
+    const bottomSpacer = document.createElement('div');
+    bottomSpacer.className = 'thumb-grid-spacer';
+    grid.append(topSpacer, bottomSpacer);
+
+    const renderedThumbs = new Map(); // index -> <button>
+
+    function createThumbButton(index) {
+      const btn = document.createElement('button');
+      btn.className = 'thumb thumb-pending';
+      btn.dataset.index = index;
+
+      const img = document.createElement('img');
+      img.alt = `Imagem ${index + 1}`;
+      img.addEventListener('load', () => btn.classList.remove('thumb-pending'), { once: true });
+      img.addEventListener('error', () => btn.classList.remove('thumb-pending'), { once: true });
+      img.src = `/series/${seriesId}/thumb/${index}.png`;
+
+      const span = document.createElement('span');
+      span.textContent = index + 1;
+
+      btn.append(img, span);
+      return btn;
     }
 
-    const thumbObserver = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            loadThumb(entry.target);
-            thumbObserver.unobserve(entry.target);
-          }
-        });
-      },
-      { rootMargin: '600px 0px' },
-    );
-    document.querySelectorAll('.thumb').forEach((btn) => thumbObserver.observe(btn));
+    function measureGrid() {
+      const style = getComputedStyle(grid);
+      const tracks = style.gridTemplateColumns.split(' ').filter(Boolean);
+      const columns = Math.max(tracks.length, 1);
+      const cellWidth = parseFloat(tracks[0]) || 120;
+      const gap = parseFloat(style.rowGap || style.gap) || 10;
+      return { columns, rowHeight: cellWidth + gap };
+    }
+
+    function renderVisibleThumbs() {
+      if (!count) return;
+      const { columns, rowHeight } = measureGrid();
+      const totalRows = Math.ceil(count / columns);
+
+      const gridTop = grid.getBoundingClientRect().top + window.scrollY;
+      const viewTop = window.scrollY;
+      const viewBottom = window.scrollY + window.innerHeight;
+
+      let firstRow = Math.floor((viewTop - gridTop) / rowHeight) - ROW_OVERSCAN;
+      let lastRow = Math.ceil((viewBottom - gridTop) / rowHeight) + ROW_OVERSCAN;
+      firstRow = Math.max(0, Math.min(firstRow, totalRows - 1));
+      lastRow = Math.max(0, Math.min(lastRow, totalRows - 1));
+
+      const firstIndex = firstRow * columns;
+      const lastIndex = Math.min((lastRow + 1) * columns, count) - 1;
+
+      for (const [index, btn] of renderedThumbs) {
+        if (index < firstIndex || index > lastIndex) {
+          btn.remove();
+          renderedThumbs.delete(index);
+        }
+      }
+      for (let i = firstIndex; i <= lastIndex; i += 1) {
+        if (!renderedThumbs.has(i)) {
+          const btn = createThumbButton(i);
+          grid.insertBefore(btn, bottomSpacer);
+          renderedThumbs.set(i, btn);
+        }
+      }
+
+      topSpacer.style.height = `${firstRow * rowHeight}px`;
+      bottomSpacer.style.height = `${Math.max(totalRows - 1 - lastRow, 0) * rowHeight}px`;
+    }
+
+    grid.addEventListener('click', (e) => {
+      const btn = e.target.closest('.thumb');
+      if (btn) openAt(parseInt(btn.dataset.index, 10));
+    });
+
+    let renderQueued = false;
+    function scheduleRender() {
+      if (renderQueued) return;
+      renderQueued = true;
+      requestAnimationFrame(() => {
+        renderQueued = false;
+        renderVisibleThumbs();
+      });
+    }
+    window.addEventListener('scroll', scheduleRender);
+    window.addEventListener('resize', scheduleRender);
+    renderVisibleThumbs();
 
     // ---- visualizador de tela cheia via Cornerstone3D --------------------------
     // WindowLevelTool nativo: arrastar ajusta WW/WL (brilho/contraste) igual ao
@@ -338,8 +398,29 @@
       }
     });
 
-    document.querySelectorAll('.thumb').forEach((btn) => {
-      btn.addEventListener('click', () => openAt(parseInt(btn.dataset.index, 10)));
+    // Geração de PDF roda em background no servidor (ver app/jobs.py) para
+    // não segurar a requisição nem a conexão HTTP presa por muito tempo em
+    // séries grandes. Aqui só fazemos polling até ficar pronto e então
+    // navegamos para a URL real do download (cache hit nesse ponto).
+    const pdfBtn = document.getElementById('pdf-btn');
+    pdfBtn.addEventListener('click', async () => {
+      const originalText = pdfBtn.textContent;
+      pdfBtn.disabled = true;
+      try {
+        let ready = false;
+        while (!ready) {
+          const res = await fetch(pdfBtn.dataset.statusUrl);
+          ({ ready } = await res.json());
+          if (!ready) {
+            pdfBtn.textContent = 'Gerando PDF… pode levar até 1 minuto para séries grandes';
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+        }
+        window.location.href = pdfBtn.dataset.downloadUrl;
+      } finally {
+        pdfBtn.disabled = false;
+        pdfBtn.textContent = originalText;
+      }
     });
 
     document.getElementById('lb-close').addEventListener('click', close);

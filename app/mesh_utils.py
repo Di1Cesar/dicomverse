@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from pipeline.dicom_to_mesh import PRESETS, build_mesh_from_series
+from . import jobs
 from .dicom_utils import SeriesInfo
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,8 +21,24 @@ DEFAULT_DECIMATE = 200_000
 DEFAULT_MIN_COMPONENT_FACES = 50
 
 
+def _resolve_level(preset: str | None, threshold: float | None) -> float:
+    if threshold is not None:
+        return threshold
+    if preset not in PRESETS:
+        raise ValueError(f"preset inválido: {preset!r}. Use um de {sorted(PRESETS)} ou informe threshold.")
+    return PRESETS[preset]
+
+
 def _cache_key(series_id: str, level: float, downsample: int, step_size: int) -> str:
     return f"{series_id}-lvl{level:g}-ds{downsample}-step{step_size}"
+
+
+def _mesh_path(key: str) -> Path:
+    return CACHE_DIR / f"{key}.glb"
+
+
+def _stats_path(key: str) -> Path:
+    return CACHE_DIR / f"{key}.json"
 
 
 def get_or_build_mesh(
@@ -32,15 +49,9 @@ def get_or_build_mesh(
     step_size: int = DEFAULT_STEP_SIZE,
     force: bool = False,
 ) -> Path:
-    if threshold is None:
-        if preset not in PRESETS:
-            raise ValueError(f"preset inválido: {preset!r}. Use um de {sorted(PRESETS)} ou informe threshold.")
-        level = PRESETS[preset]
-    else:
-        level = threshold
-
+    level = _resolve_level(preset, threshold)
     key = _cache_key(series.series_id, level, downsample, step_size)
-    cache_path = CACHE_DIR / f"{key}.glb"
+    cache_path = _mesh_path(key)
     if cache_path.exists() and not force:
         return cache_path
 
@@ -69,10 +80,6 @@ def get_or_build_mesh(
     return cache_path
 
 
-def _stats_path(key: str) -> Path:
-    return CACHE_DIR / f"{key}.json"
-
-
 def get_mesh_stats(
     series: SeriesInfo,
     preset: str | None = "bone",
@@ -83,15 +90,43 @@ def get_mesh_stats(
     """Estatísticas (vértices/faces/volume) da malha já cacheada, sem gerar
     nada — devolve None se a malha ainda não foi construída para essa
     combinação de parâmetros."""
-    if threshold is None:
-        if preset not in PRESETS:
-            raise ValueError(f"preset inválido: {preset!r}. Use um de {sorted(PRESETS)} ou informe threshold.")
-        level = PRESETS[preset]
-    else:
-        level = threshold
-
+    level = _resolve_level(preset, threshold)
     key = _cache_key(series.series_id, level, downsample, step_size)
     stats_path = _stats_path(key)
     if not stats_path.exists():
         return None
     return json.loads(stats_path.read_text(encoding="utf-8"))
+
+
+def is_mesh_cached(
+    series: SeriesInfo,
+    preset: str | None = "bone",
+    threshold: float | None = None,
+    downsample: int = DEFAULT_DOWNSAMPLE,
+    step_size: int = DEFAULT_STEP_SIZE,
+) -> bool:
+    level = _resolve_level(preset, threshold)
+    key = _cache_key(series.series_id, level, downsample, step_size)
+    return _mesh_path(key).exists()
+
+
+def start_mesh_build(
+    series: SeriesInfo,
+    preset: str | None = "bone",
+    threshold: float | None = None,
+    downsample: int = DEFAULT_DOWNSAMPLE,
+    step_size: int = DEFAULT_STEP_SIZE,
+) -> None:
+    """Dispara a geração da malha em background se ainda não estiver
+    cacheada nem em andamento. Não bloqueia — a rota de status faz o
+    frontend fazer polling até is_mesh_cached() virar True."""
+    level = _resolve_level(preset, threshold)
+    key = _cache_key(series.series_id, level, downsample, step_size)
+    if _mesh_path(key).exists():
+        return
+    jobs.start_once(
+        f"mesh-{key}",
+        lambda: get_or_build_mesh(
+            series, preset=preset, threshold=threshold, downsample=downsample, step_size=step_size
+        ),
+    )

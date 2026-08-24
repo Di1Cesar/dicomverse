@@ -112,6 +112,14 @@ def create_app() -> Flask:
         data = dicom_utils.get_or_build_png(f"{series_id}/thumb-{index}", series.files[index], max_size=220)
         return Response(data, mimetype="image/png")
 
+    @app.get("/series/<series_id>/pdf/status")
+    def series_pdf_status(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        pdf_utils.start_series_pdf_build(series)
+        return jsonify(ready=pdf_utils.is_series_pdf_cached(series))
+
     @app.get("/series/<series_id>/pdf")
     def series_pdf(series_id):
         series = dicom_utils.get_series(series_id)
@@ -186,6 +194,29 @@ def create_app() -> Flask:
             download_name=f"{series.series_id}-{label}.glb",
         )
 
+    @app.get("/series/<series_id>/mesh-status.json")
+    def series_mesh_status(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+
+        preset = request.args.get("preset", "bone")
+        threshold = request.args.get("threshold", type=float)
+        downsample = max(request.args.get("downsample", default=mesh_utils.DEFAULT_DOWNSAMPLE, type=int), 1)
+        step_size = max(request.args.get("step", default=mesh_utils.DEFAULT_STEP_SIZE, type=int), 1)
+
+        try:
+            mesh_utils.start_mesh_build(
+                series, preset=preset, threshold=threshold, downsample=downsample, step_size=step_size
+            )
+            ready = mesh_utils.is_mesh_cached(
+                series, preset=preset, threshold=threshold, downsample=downsample, step_size=step_size
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        return jsonify(ready=ready)
+
     @app.get("/series/<series_id>/mesh-stats.json")
     def series_mesh_stats(series_id):
         series = dicom_utils.get_series(series_id)
@@ -216,6 +247,14 @@ def create_app() -> Flask:
             return jsonify(error=str(exc)), 400
 
         return jsonify(stats)
+
+    @app.get("/study/pdf/status")
+    def study_pdf_status():
+        sample_series = [s for s in dicom_utils.discover_series() if not s.is_upload]
+        if not sample_series:
+            abort(404)
+        pdf_utils.start_study_pdf_build(sample_series)
+        return jsonify(ready=pdf_utils.is_study_pdf_cached())
 
     @app.get("/study/pdf")
     def study_pdf():

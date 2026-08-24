@@ -319,6 +319,12 @@ main {
   gap: 10px;
 }
 
+.thumb-grid-spacer {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+}
+
 .thumb {
   position: relative;
   padding: 0;
