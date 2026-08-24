@@ -35,6 +35,17 @@ DEFAULT_MIN_COMPONENT_FACES = 150
 # pipeline.dicom_to_mesh.smooth_volume).
 DEFAULT_GAUSSIAN_SIGMA_MM = 1.0
 
+# A cache key não inclui decimate/smooth/min-component/blur diretamente (ia
+# ficar enorme) — em vez disso, esse número entra na key e é só isso que
+# muda entre "perfis de qualidade" diferentes. Sem ele, mudar DEFAULT_DECIMATE
+# (como acabamos de fazer, 500k -> 2M) não tinha efeito nenhum em série já
+# reconstruída: get_or_build_mesh via cache hit no .glb antigo pra sempre,
+# gerado com o teto velho, e não tinha como saber que os parâmetros por trás
+# da mesma key (series_id+level+downsample+step) tinham mudado. Bump este
+# número sempre que DEFAULT_SMOOTH/DEFAULT_DECIMATE/DEFAULT_MIN_COMPONENT_FACES/
+# DEFAULT_GAUSSIAN_SIGMA_MM mudar.
+MESH_QUALITY_VERSION = 2
+
 
 def _resolve_level(preset: str | None, threshold: float | None) -> float:
     if threshold is not None:
@@ -45,7 +56,7 @@ def _resolve_level(preset: str | None, threshold: float | None) -> float:
 
 
 def _cache_key(series_id: str, level: float, downsample: int, step_size: int) -> str:
-    return f"{series_id}-lvl{level:g}-ds{downsample}-step{step_size}"
+    return f"{series_id}-lvl{level:g}-ds{downsample}-step{step_size}-q{MESH_QUALITY_VERSION}"
 
 
 def _mesh_path(key: str) -> Path:
