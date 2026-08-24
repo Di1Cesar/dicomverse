@@ -6,23 +6,28 @@ from app import dicom_utils
 
 from .conftest import SAMPLE_SERIES_FILES
 
+# discover_series()/get_series() exigem clinic_id desde o login multi-tenant
+# (ver MELHORIAS.md/plano aprovado) — qualquer clínica alcança o dado de
+# exemplo, então o valor em si não importa aqui, só precisa ser consistente.
+_CLINIC_ID = "test-clinic"
+
 
 def test_discover_series_finds_sample_data():
     dicom_utils.invalidate_series_cache()
-    series_list = dicom_utils.discover_series()
+    series_list = dicom_utils.discover_series(_CLINIC_ID)
     ids = {s.series_id for s in series_list}
     assert "series-00000" in ids
 
 
 def test_get_series_returns_matching_series():
-    series = dicom_utils.get_series("series-00000")
+    series = dicom_utils.get_series("series-00000", _CLINIC_ID)
     assert series is not None
     assert series.file_count == len(SAMPLE_SERIES_FILES)
     assert series.is_upload is False
 
 
 def test_get_series_unknown_id_returns_none():
-    assert dicom_utils.get_series("does-not-exist") is None
+    assert dicom_utils.get_series("does-not-exist", _CLINIC_ID) is None
 
 
 def test_dicom_to_image_matches_declared_dimensions(sample_dcm_path):

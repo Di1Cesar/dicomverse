@@ -9,7 +9,18 @@
 <body>
   <header class="topbar">
     <a class="brand" href="{{ url_for('index') }}">DICOM → PDF</a>
-    <a class="nav-link" href="{{ url_for('upload_form') }}">Enviar exame</a>
+    <div class="topbar-nav">
+      {% if g.get('clinic_name') %}
+        <span class="topbar-clinic">{{ g.clinic_name }}</span>
+      {% endif %}
+      <a class="nav-link" href="{{ url_for('upload_form') }}">Enviar exame</a>
+      {% if session.get('user_id') %}
+        <form method="post" action="{{ url_for('logout') }}" class="topbar-logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="nav-link nav-link-button">Sair</button>
+        </form>
+      {% endif %}
+    </div>
   </header>
   <main>
     {% block content %}{% endblock %}

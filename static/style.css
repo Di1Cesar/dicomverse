@@ -33,6 +33,20 @@ body {
   font-size: 1.1rem;
 }
 
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.topbar-clinic {
+  color: var(--text);
+  font-size: 0.88rem;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
 .nav-link {
   color: var(--muted);
   text-decoration: none;
@@ -40,6 +54,14 @@ body {
   font-weight: 600;
 }
 .nav-link:hover { color: var(--accent); }
+
+.nav-link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
 
 main {
   padding: 24px 32px 64px;
@@ -151,6 +173,27 @@ main {
   cursor: pointer;
 }
 
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 360px;
+}
+.login-form .btn { margin-top: 10px; }
+
+.field-label { font-size: 0.85rem; color: var(--muted); margin-top: 10px; }
+.field-label:first-child { margin-top: 0; }
+
+.field-input {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.95rem;
+}
+.field-input:focus { outline: none; border-color: var(--accent); }
+
 .callout-error {
   border-left: 3px solid #e5484d;
   background: rgba(229, 72, 77, 0.1);
@@ -233,7 +276,7 @@ main {
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
-  background: #0f1115;
+  background: #08090c;
 }
 
 .volume-canvas canvas { display: block; }
@@ -461,6 +504,11 @@ main {
 }
 .lb-hud-reset:hover { border-color: var(--accent); color: var(--accent); }
 
+/* Só existe pra abrir/fechar a barra de ferramentas no mobile (ver bloco
+   @media abaixo) — no desktop a barra já fica sempre visível sem conflito
+   com o canvas, então o botão nem aparece lá. */
+.lb-toolbar-toggle { display: none; }
+
 .lb-toolbar {
   position: absolute;
   top: 64px;
@@ -537,7 +585,8 @@ main {
 
 /* ---------- mobile ---------- */
 @media (max-width: 768px) {
-  .topbar { padding: 14px 16px; }
+  .topbar { padding: 14px 16px; flex-wrap: wrap; gap: 10px; }
+  .topbar-nav { flex-wrap: wrap; gap: 10px 16px; }
   main { padding: 16px 16px 48px; }
 
   .patient-card, .series-header {
@@ -569,22 +618,29 @@ main {
   .mesh-controls { padding: 12px 14px; }
   .volume-canvas { height: 60vh; }
 
-  /* No lightbox, prioriza a imagem: HUD e toolbar ficam mais compactos e a
-     barra de ferramentas some do primeiro plano (ainda acessível rolando),
-     para não cobrir boa parte de uma tela pequena. */
+  /* No lightbox, prioriza a imagem: HUD compacto, e a barra de ferramentas
+     fica escondida por padrão (ficava flutuando por cima da área de
+     arrastar/zoom, atrapalhando o toque) — só abre como uma folha que sobe
+     de baixo quando o botão "Ferramentas" é tocado. */
   .lb-cs-element { width: 94vw; height: 60vh; }
-  .lb-hud { font-size: 0.72rem; padding: 5px 8px; gap: 6px; }
+  .lb-hud { font-size: 0.72rem; padding: 5px 8px; gap: 6px; flex-wrap: wrap; }
+  .lb-toolbar-toggle { display: inline-block; }
   .lb-toolbar {
+    display: none;
     top: auto;
-    bottom: 46px;
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    max-width: 94vw;
-    max-height: 30vh;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    transform: none;
+    width: 100%;
+    max-width: 100%;
+    max-height: 42vh;
+    border-radius: 16px 16px 0 0;
     overflow-y: auto;
     justify-content: center;
+    z-index: 5;
   }
+  .lb-toolbar.is-open { display: flex; }
   .lb-hint { display: none; }
   .lb-close { top: 10px; right: 10px; width: 40px; height: 40px; }
   .lb-nav { width: 44px; height: 44px; font-size: 1.6rem; }

@@ -29,7 +29,7 @@
   </section>
 
   <div id="mesh-canvas" class="volume-canvas">
-    <div id="mesh-loading" class="volume-loading">Gerando malha 3D (Marching Cubes)… pode levar alguns segundos</div>
+    <div id="mesh-loading" class="volume-loading">Gerando malha 3D em alta resolução (Marching Cubes)… pode levar até um minuto em séries grandes</div>
   </div>
 
   <script type="importmap">
@@ -57,36 +57,75 @@
     const applyBtn = document.getElementById('apply-btn');
 
     const TISSUE_MATERIAL = {
-      bone: { color: 0xe8dcc8, roughness: 0.55, metalness: 0.05 },
-      soft_tissue: { color: 0xc97064, roughness: 0.65, metalness: 0.0 },
-      custom: { color: 0x9fb4c9, roughness: 0.6, metalness: 0.05 },
+      bone: { color: 0xe8dcc8, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide },
+      soft_tissue: { color: 0xc97064, roughness: 0.65, metalness: 0.0, side: THREE.DoubleSide },
+      custom: { color: 0x9fb4c9, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide },
     };
+
+    // Gradiente radial (claro no centro, escuro nas bordas) em vez de cor
+    // sólida quase preta — separa a malha do fundo e dá noção de profundidade,
+    // como um fundo de estúdio de foto de produto.
+    function buildBackgroundTexture() {
+      const size = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const gradient = ctx.createRadialGradient(size / 2, size / 2, size * 0.04, size / 2, size / 2, size * 0.72);
+      gradient.addColorStop(0, '#2d3444');
+      gradient.addColorStop(0.55, '#171b24');
+      gradient.addColorStop(1, '#08090c');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, size, size);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    }
 
     // --- cena, câmera, renderer -------------------------------------------------
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0f1115);
+    scene.background = buildBackgroundTexture();
 
     const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 10000);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    // --- iluminação: ambiente (hemisfério) + duas direcionais para relevo -------
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x30323a, 1.4));
+    // --- iluminação: ambiente (hemisfério) + key/fill/rim para relevo e para
+    // separar a malha do fundo -------------------------------------------------
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x30323a, 1.2));
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 3.2);
     keyLight.position.set(1, 1.2, 1);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.0005;
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xaeb8ff, 0.9);
+    const fillLight = new THREE.DirectionalLight(0xaeb8ff, 0.8);
     fillLight.position.set(-1, -0.4, -0.6);
     scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    rimLight.position.set(-0.6, 0.9, -1.3);
+    scene.add(rimLight);
+
+    // grade de apoio sob a malha, dá referência de escala/profundidade em vez
+    // do objeto parecer flutuar isolado no vazio
+    const grid = new THREE.GridHelper(1, 24, 0x4a5266, 0x232734);
+    grid.material.transparent = true;
+    grid.material.opacity = 0.4;
+    grid.receiveShadow = true;
+    scene.add(grid);
 
     let currentObject = null;
     const loader = new GLTFLoader();
@@ -111,14 +150,27 @@
     // (ver app/jobs.py) em vez de segurar a conexão HTTP presa durante todo o
     // processamento — fazemos polling do status e só buscamos o .glb quando
     // já está pronto (cache hit rápido nesse ponto).
+    // Teto de espera: sem isso, uma malha patologicamente pesada (ex.: limiar
+    // de tecido mole numa série muito grande, onde a isosuperfície vira uma
+    // única casca contínua enorme) deixava o polling girando pra sempre, sem
+    // nenhum feedback de erro — foi o que travou a tela do usuário.
+    const MESH_WAIT_TIMEOUT_MS = 4 * 60 * 1000;
+
     async function waitForMeshReady(preset, threshold) {
       const params = meshQueryParams(preset, threshold);
+      const startedAt = Date.now();
       for (;;) {
         const res = await fetch(`/series/${seriesId}/mesh-status.json?${params.toString()}`);
         if (!res.ok) return; // deixa o fetch do .glb reportar o erro
         const { ready } = await res.json();
         if (ready) return;
-        loadingEl.textContent = 'Gerando malha 3D (Marching Cubes)… pode levar alguns segundos';
+        if (Date.now() - startedAt > MESH_WAIT_TIMEOUT_MS) {
+          throw new Error(
+            'A geração está demorando demais (mais de 4 minutos). Tente um limiar diferente ' +
+            '(limiares muito próximos do fundo geram uma malha gigante) ou tente novamente mais tarde.'
+          );
+        }
+        loadingEl.textContent = 'Gerando malha 3D em alta resolução (Marching Cubes)… pode levar até um minuto em séries grandes';
         await new Promise((resolve) => setTimeout(resolve, 1500));
       }
     }
@@ -140,6 +192,8 @@
       root.traverse((child) => {
         if (child.isMesh) {
           child.material = material;
+          child.castShadow = true;
+          child.receiveShadow = true;
         }
       });
     }
@@ -157,10 +211,25 @@
       camera.updateProjectionMatrix();
       controls.target.set(0, 0, 0);
       controls.update();
+
+      grid.scale.setScalar(radius * 3.2);
+      grid.position.y = -size.y / 2 - radius * 0.02;
+
+      scene.fog = new THREE.Fog(0x08090c, radius * 1.5, radius * 7);
+
+      const shadowExtent = radius * 1.6;
+      keyLight.position.set(radius, radius * 1.2, radius);
+      keyLight.shadow.camera.left = -shadowExtent;
+      keyLight.shadow.camera.right = shadowExtent;
+      keyLight.shadow.camera.top = shadowExtent;
+      keyLight.shadow.camera.bottom = -shadowExtent;
+      keyLight.shadow.camera.near = radius / 20;
+      keyLight.shadow.camera.far = radius * 6;
+      keyLight.shadow.camera.updateProjectionMatrix();
     }
 
     async function loadMesh(preset, threshold) {
-      loadingEl.textContent = 'Gerando malha 3D (Marching Cubes)… pode levar alguns segundos';
+      loadingEl.textContent = 'Gerando malha 3D em alta resolução (Marching Cubes)… pode levar até um minuto em séries grandes';
       loadingEl.hidden = false;
       statsEl.textContent = '';
       applyBtn.disabled = true;

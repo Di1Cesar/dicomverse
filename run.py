@@ -12,7 +12,11 @@ def main() -> None:
     parser.add_argument(
         "--dev",
         action="store_true",
-        help="Usa o servidor de desenvolvimento do Flask (reloader/debugger) em vez do waitress.",
+        help=(
+            "Usa o servidor de desenvolvimento do Flask (reloader/debugger) em vez do waitress. "
+            "Testando login em HTTP puro (sem HTTPS) local: rode também com "
+            "DICOM_VIEWER_HTTP_DEV=1, senão o navegador recusa o cookie de sessão."
+        ),
     )
     args = parser.parse_args()
 

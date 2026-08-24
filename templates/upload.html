@@ -6,9 +6,10 @@
       <a class="back-link" href="{{ url_for('index') }}">&larr; Voltar</a>
       <h1>Enviar exame DICOM</h1>
       <p class="muted">
-        Envie um ou mais arquivos <code>.dcm</code>, ou um <code>.zip</code> contendo uma pasta
-        inteira. As séries são detectadas automaticamente pelo identificador de série do próprio
-        arquivo — não é preciso organizar nada antes de enviar.
+        Envie um ou mais arquivos <code>.dcm</code>, um volume <code>.mha</code>, ou um
+        <code>.zip</code> contendo uma pasta inteira. As séries DICOM são detectadas
+        automaticamente pelo identificador de série do próprio arquivo, e cada <code>.mha</code>
+        vira uma série própria — não é preciso organizar nada antes de enviar.
       </p>
     </div>
   </section>
@@ -22,10 +23,10 @@
     <label class="dropzone" id="dropzone" for="file-input">
       <div class="dropzone-icon">&#8595;</div>
       <p class="dropzone-title">Arraste arquivos aqui ou clique para escolher</p>
-      <p class="muted">.dcm (vários de uma vez) ou um único .zip</p>
+      <p class="muted">.dcm (vários de uma vez), .mha, ou um único .zip</p>
       <p class="muted" id="file-summary"></p>
     </label>
-    <input type="file" id="file-input" name="files" multiple accept=".dcm,.zip" hidden>
+    <input type="file" id="file-input" name="files" multiple accept=".dcm,.mha,.zip" hidden>
 
     <label class="checkbox-field">
       <input type="checkbox" name="anonymize" value="1">

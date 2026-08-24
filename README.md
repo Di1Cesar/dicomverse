@@ -6,16 +6,24 @@ estatística em HU), pilha de cortes e reconstrução 3D por isosuperfície
 (Marching Cubes), e exportação em PDF — tudo sem depender de servidor DICOM
 (PACS/DICOMweb) nenhum, só os arquivos `.dcm`.
 
-Sem autenticação por enquanto — não exponha publicamente sem colocar algo na
-frente (ver `MELHORIAS.md`).
+Multi-clínica com login: cada clínica só vê os próprios envios (mais um
+estudo de exemplo global, visível a todas). Dado de máquina real via rede
+DICOM (C-STORE) ainda não existe — ver `MELHORIAS.md`.
 
 ## Funcionalidades
 
-- **Upload** (`/upload`): arraste `.dcm` soltos ou um `.zip` com uma ou mais
-  séries; a série é detectada pelo `SeriesInstanceUID` do próprio arquivo.
-  Opção de anonimizar (`PatientName`/`PatientID`/`PatientBirthDate`) antes de
-  gravar. Uploads expiram automaticamente após `UPLOAD_RETENTION_DAYS` dias
-  (padrão 30) e podem ser excluídos manualmente a qualquer momento.
+- **Login por clínica**: tudo fica atrás de autenticação (sessão assinada do
+  Flask). Sem autocadastro — clínicas são provisionadas por linha de comando
+  (ver "Criar uma clínica" abaixo). Cada clínica só enxerga os próprios
+  envios; o estudo de exemplo (`assets/pacients`) é visível a todas.
+- **Upload** (`/upload`): arraste `.dcm` soltos, um volume `.mha`
+  (MetaImage — convertido para série DICOM sintética na hora, ver
+  [app/mha_utils.py](app/mha_utils.py); só arquivo único por enquanto, sem
+  par `.mhd`+`.raw`) ou um `.zip` com qualquer mistura dos dois. Série DICOM
+  é detectada pelo `SeriesInstanceUID` do próprio arquivo. Opção de
+  anonimizar (`PatientName`/`PatientID`/`PatientBirthDate`) antes de gravar.
+  Uploads expiram automaticamente após `UPLOAD_RETENTION_DAYS` dias (padrão
+  30) e podem ser excluídos manualmente a qualquer momento.
 - **Galeria da série** (`/series/<id>`): grade de miniaturas virtualizada
   (série de milhares de cortes não pesa o DOM) e visualizador em tela cheia
   via Cornerstone3D:
@@ -29,8 +37,12 @@ frente (ver `MELHORIAS.md`).
 - **Pilha de cortes em 3D** (`/series/<id>/3d`): visualização volumétrica via
   Three.js a partir de um atlas de miniaturas.
 - **Reconstrução 3D** (`/series/<id>/reconstruction`): isosuperfície por
-  Marching Cubes (presets de osso/tecido mole ou limiar HU customizado), com
-  volume estimado em cm³ quando a malha resultante é fechada (watertight).
+  Marching Cubes em resolução nativa (sem subamostragem do volume nem passo
+  maior no algoritmo — ver [app/mesh_utils.py](app/mesh_utils.py)), presets
+  de osso/tecido mole ou limiar HU customizado, com volume estimado em cm³
+  quando a malha resultante é fechada (watertight). Geração roda em
+  background com polling, igual ao PDF — séries grandes podem levar até
+  cerca de um minuto na primeira vez (fica em cache depois).
 - **PDF**: por série ou do estudo de exemplo completo; geração roda em
   background (não trava a requisição) com progresso mostrado no botão.
 
@@ -51,9 +63,10 @@ templates/           # páginas Jinja (upload, estudo -> série -> galeria/3D/re
 static/
   style.css
   vendor/            # Cornerstone3D e Three.js empacotados localmente (sem CDN em runtime)
-assets/pacients/     # dados de exemplo (series-XXXXX/image-YYYYY.dcm)
-uploads/             # séries enviadas por usuários (gitignorado)
+assets/pacients/     # dados de exemplo (series-XXXXX/image-YYYYY.dcm), visíveis a todas as clínicas
+uploads/<clinic_id>/ # séries enviadas, isoladas por clínica (gitignorado)
 cache/               # renders/pdfs/meshes/volumes gerados, todos gitignorados
+clinics.db           # sqlite: clínicas + usuários (login) — gitignorado
 tests/               # pytest (unitários) + tests/e2e (Playwright)
 ```
 
@@ -88,6 +101,23 @@ padrão. Para o servidor de desenvolvimento do Flask (reloader/debugger):
 Outras opções: `--host`, `--port`. Variável de ambiente `UPLOAD_RETENTION_DAYS`
 controla a expiração automática de uploads (padrão `30`).
 
+Testando login local em HTTP puro (sem HTTPS) com `--dev`: rode também com
+`DICOM_VIEWER_HTTP_DEV=1`, senão o navegador recusa o cookie de sessão (que
+por padrão só viaja em HTTPS — o app é pensado pra ficar atrás de um túnel
+HTTPS, ex. ngrok, em uso normal).
+
+### Criar uma clínica
+
+Sem isso não tem como entrar — não existe autocadastro de propósito (ver
+`MELHORIAS.md`). Cria a clínica e o primeiro usuário dela:
+
+```powershell
+.venv\Scripts\python.exe -m flask --app run create-clinic <id> "<nome>" <email>
+```
+
+Pede a senha interativamente (com confirmação). `<id>` é um slug (ex.:
+`clinica-sao-lucas`) — também vira o nome da pasta em `uploads/`.
+
 ## Testes
 
 ```powershell
@@ -96,7 +126,9 @@ controla a expiração automática de uploads (padrão `30`).
 
 - `tests/test_*.py`: unitários (descoberta de série, conversão de imagem,
   ingestão de upload incluindo zip-slip e anonimização, cálculo de volume da
-  malha 3D).
+  malha 3D, conversão `.mha` → DICOM sintético para cada `ElementType`) e o
+  isolamento entre clínicas — login exigido, clínica não alcança série de
+  outra nem por ID direto, dado de exemplo compartilhado.
 - `tests/e2e/`: fluxo real num Chromium headless via Playwright (a app sobe
   numa porta efêmera dentro do próprio teste) — cobre o visualizador
   Cornerstone (navegação por roda do mouse, presets de janelamento).

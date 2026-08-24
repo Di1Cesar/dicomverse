@@ -45,6 +45,13 @@
       <div class="lb-hud" id="lb-hud" hidden>
         <span id="lb-hud-values">WW — · WL —</span>
         <button class="lb-hud-reset" id="lb-hud-reset" type="button">Redefinir</button>
+        <button
+          class="lb-hud-reset lb-toolbar-toggle"
+          id="lb-toolbar-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="lb-toolbar"
+        >Ferramentas</button>
       </div>
       <div class="lb-toolbar" id="lb-toolbar" hidden>
         <div class="lb-toolbar-group" role="group" aria-label="Ferramenta ativa">
@@ -186,7 +193,14 @@
     const hudValues = document.getElementById('lb-hud-values');
     const hudReset = document.getElementById('lb-hud-reset');
     const toolbar = document.getElementById('lb-toolbar');
+    const toolbarToggle = document.getElementById('lb-toolbar-toggle');
     const hint = document.getElementById('lb-hint');
+
+    function setToolbarOpen(open) {
+      toolbar.classList.toggle('is-open', open);
+      toolbarToggle.setAttribute('aria-expanded', String(open));
+    }
+    toolbarToggle.addEventListener('click', () => setToolbarOpen(!toolbar.classList.contains('is-open')));
 
     let cs = null; // { core, tools, renderingEngine, viewport, toolGroup, activeTool }
     let csReady = false;
@@ -357,6 +371,7 @@
 
     function close() {
       lightbox.hidden = true;
+      setToolbarOpen(false);
     }
 
     function step(delta) {
@@ -381,15 +396,16 @@
     });
 
     toolbar.querySelectorAll('[data-tool]').forEach((btn) => {
-      btn.addEventListener('click', () => setPrimaryTool(btn.dataset.tool));
+      btn.addEventListener('click', () => { setPrimaryTool(btn.dataset.tool); setToolbarOpen(false); });
     });
     toolbar.querySelectorAll('[data-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => applyWindowPreset(btn.dataset.preset));
+      btn.addEventListener('click', () => { applyWindowPreset(btn.dataset.preset); setToolbarOpen(false); });
     });
     document.getElementById('lb-clear-annotations').addEventListener('click', () => {
       if (!csReady) return;
       cs.tools.annotation.state.removeAllAnnotations();
       cs.viewport.render();
+      setToolbarOpen(false);
     });
 
     window.addEventListener('resize', () => {

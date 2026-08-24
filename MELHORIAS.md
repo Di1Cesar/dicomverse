@@ -7,21 +7,28 @@ item tem o problema, o porquê importa e uma sugestão de solução.
 
 Dados DICOM são dados de paciente. Isso muda o que é aceitável deixar em aberto.
 
-- **Sem autenticação nenhuma.** Qualquer pessoa com o link do ngrok acessa,
-  visualiza e faz upload de exames — inclusive gente enviando exames de
-  terceiros. Adicionar login básico (usuário/senha via Flask-Login, ou HTTP
-  Basic Auth na frente do ngrok) antes de expor publicamente de novo.
-- **Uploads nunca expiram.** `uploads/` só cresce; arquivos enviados por
-  qualquer visitante ficam no disco indefinidamente. Adicionar expiração
-  (ex.: apagar séries com mais de N dias) ou um botão explícito de "excluir
-  meu envio".
-- **Sem opção de anonimizar.** Nome/ID do paciente do DICOM enviado aparecem
-  como estão. Um passo opcional de anonimização (zerar `PatientName`,
-  `PatientID`, `PatientBirthDate` etc. via `pydicom`) antes de gravar o
-  upload evitaria reter PHI desnecessariamente.
-- **Sem CSRF token no formulário de upload** ([templates/upload.html](templates/upload.html)).
-  Baixo risco hoje (sem sessão/autenticação), mas vira relevante assim que
-  houver login.
+**Resolvido:** autenticação por clínica (sessão assinada + login obrigatório
+em toda rota), isolamento de dado entre clínicas (upload namespaced por
+`clinic_id` no filesystem, `get_series` nunca devolve série de outra
+clínica), expiração automática de upload (`UPLOAD_RETENTION_DAYS`),
+anonimização opcional no upload, CSRF (`Flask-WTF`) em todos os formulários.
+
+O que ainda falta, na mesma linha:
+
+- **Sem painel admin de clínicas/usuários.** Só um comando de CLI
+  (`flask create-clinic`) — funciona, mas qualquer operação (resetar senha,
+  desativar clínica) exige mexer direto no `clinics.db`. Vale um painel
+  simples quando o número de clínicas crescer o suficiente pra doer.
+- **Sem "esqueci minha senha".** Reset de senha hoje só via acesso direto ao
+  banco.
+- **Sem revogação de sessão.** A sessão é um cookie assinado sem estado no
+  servidor — trocar a senha de um usuário não invalida sessões já abertas
+  em outros dispositivos.
+- **Sem cota de armazenamento por clínica.** `MAX_CONTENT_LENGTH` limita só
+  uma requisição, não o total acumulado — uma clínica pode, em tese, encher
+  o disco de todas as outras.
+- **Sem papéis dentro de uma mesma clínica.** Todo usuário de uma clínica
+  tem acesso igual (sem "admin" vs. "só visualização").
 
 ## 2. O que corrigir no visualizador Cornerstone
 
@@ -94,6 +101,26 @@ requisição + PNGs recriados do zero). O que falta:
   até agora foi em viewport desktop (1400×900 nos testes Playwright). Vale
   uma passada em tela pequena, principalmente na página de upload e na
   grade de miniaturas.
+
+## 6. Suporte a .mha (MetaImage)
+
+Cada `.mha` enviado é convertido pra uma série DICOM sintética no upload
+(ver [app/mha_utils.py](app/mha_utils.py)) — por isso reaproveita a galeria,
+PDF, pilha de cortes e reconstrução 3D sem nenhuma mudança nesses módulos.
+Ficou de fora de propósito nesta primeira versão:
+
+- **Par `.mhd` + `.raw`/`.zraw`** (cabeçalho e dado binário em arquivos
+  separados). Upload de arquivos soltos hoje prefixa cada arquivo com um
+  UUID antes de gravar em staging ([app/upload_utils.py](app/upload_utils.py)),
+  o que quebraria a referência de nome que o `.mhd` usa pra achar seu `.raw`
+  companheiro — precisaria de tratamento especial na etapa de staging.
+- **Volumes com orientação rotacionada** (`TransformMatrix` ≠ identidade) —
+  hoje rejeitados com erro claro em vez de tratados (errado) como axiais.
+- **Ingestão continua síncrona**, com um teto de fatias (`MAX_MHA_SLICES`)
+  como salvaguarda. Diferente de PDF/malha (que já usam `app/jobs.py`), aqui
+  a série ainda não existe até terminar de converter — mover pra fila
+  exigiria uma tela de "processando..." nova, não só reusar o polling que já
+  existe pra artefato de série já existente.
 
 ---
 

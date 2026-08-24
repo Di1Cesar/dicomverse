@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Entrar{% endblock %}
+{% block content %}
+  <section class="patient-card">
+    <div>
+      <h1>Entrar</h1>
+      <p class="muted">Acesso restrito por clínica. Fale com quem administra o sistema na sua clínica se ainda não tem uma conta.</p>
+    </div>
+  </section>
+
+  {% if error %}
+    <div class="callout-error">{{ error }}</div>
+  {% endif %}
+
+  <form action="{{ url_for('login_submit') }}" method="post" class="login-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if next_path %}<input type="hidden" name="next" value="{{ next_path }}">{% endif %}
+
+    <label class="field-label" for="email">E-mail</label>
+    <input class="field-input" type="email" id="email" name="email" required autofocus autocomplete="username">
+
+    <label class="field-label" for="password">Senha</label>
+    <input class="field-input" type="password" id="password" name="password" required autocomplete="current-password">
+
+    <button class="btn btn-primary" type="submit">Entrar</button>
+  </form>
+{% endblock %}

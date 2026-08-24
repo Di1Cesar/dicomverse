@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from playwright.sync_api import sync_playwright
 
+from .conftest import login
+
 SERIES_ID = "series-00001"  # amostra com 267 cortes: dá pra ver a legenda mudar
 
 
@@ -14,6 +16,7 @@ def test_wheel_scroll_navigates_slices(live_server):
         browser = p.chromium.launch()
         try:
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            login(page, live_server)
             page.goto(f"{live_server}/series/{SERIES_ID}")
             page.click("#thumb-grid .thumb")
             page.wait_for_selector("#lightbox:not([hidden])")
@@ -39,6 +42,7 @@ def test_windowing_preset_updates_hud(live_server):
         browser = p.chromium.launch()
         try:
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            login(page, live_server)
             page.goto(f"{live_server}/series/{SERIES_ID}")
             page.click("#thumb-grid .thumb")
             page.wait_for_selector("#lb-cs-element:not([hidden])", timeout=15000)

@@ -12,13 +12,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 CACHE_DIR = BASE_DIR / "cache" / "meshes"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-# Parâmetros padrão calibrados nas séries de exemplo: geram malha em poucos
-# segundos mesmo para a maior série (500+ cortes), sem perda visual relevante.
-DEFAULT_DOWNSAMPLE = 2
-DEFAULT_STEP_SIZE = 2
+# Resolução nativa: sem subamostragem do volume nem passo maior no Marching
+# Cubes (downsample=2 + step_size=2 juntos equivaliam a amostrar 1 a cada 4
+# voxels em cada eixo — malha bem mais grosseira do que a série realmente
+# suporta). Mais lento para gerar, mas a geração já roda em background com
+# polling (ver app/jobs.py), então o custo é aceitável pelo ganho de detalhe.
+DEFAULT_DOWNSAMPLE = 1
+DEFAULT_STEP_SIZE = 1
 DEFAULT_SMOOTH = 5
-DEFAULT_DECIMATE = 200_000
-DEFAULT_MIN_COMPONENT_FACES = 50
+DEFAULT_DECIMATE = 500_000
+DEFAULT_MIN_COMPONENT_FACES = 150
+# Borrão Gaussiano leve no volume HU antes do Marching Cubes — sem isso,
+# ruído quântico de TC perto de limiares "moles" (tecido mole ~40 HU) vira uma
+# nuvem de bolhas/espículas minúsculas na malha crua que nem suavização nem
+# decimação de geometria conseguem consertar depois (ver
+# pipeline.dicom_to_mesh.smooth_volume).
+DEFAULT_GAUSSIAN_SIGMA_MM = 1.0
 
 
 def _resolve_level(preset: str | None, threshold: float | None) -> float:
@@ -64,6 +73,7 @@ def get_or_build_mesh(
         smooth_iterations=DEFAULT_SMOOTH,
         decimate_faces=DEFAULT_DECIMATE,
         min_component_faces=DEFAULT_MIN_COMPONENT_FACES,
+        gaussian_sigma_mm=DEFAULT_GAUSSIAN_SIGMA_MM,
     )
     _stats_path(key).write_text(
         json.dumps(

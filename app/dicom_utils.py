@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,6 +42,7 @@ class SeriesInfo:
     file_count: int
     files: list[Path] = field(default_factory=list)
     is_upload: bool = False
+    clinic_id: str | None = None  # None = dado de exemplo, global a todas as clínicas
 
 
 def _sorted_series_files(series_dir: Path) -> list[Path]:
@@ -60,7 +62,7 @@ def _sorted_series_files(series_dir: Path) -> list[Path]:
         return sorted(files, key=_natural_key)
 
 
-def _discover_series_in(root: Path, is_upload: bool) -> list[SeriesInfo]:
+def _discover_series_in(root: Path, is_upload: bool, clinic_id: str | None) -> list[SeriesInfo]:
     if not root.exists():
         return []
     series_dirs = sorted(
@@ -89,35 +91,54 @@ def _discover_series_in(root: Path, is_upload: bool) -> list[SeriesInfo]:
                 file_count=len(files),
                 files=files,
                 is_upload=is_upload,
+                clinic_id=clinic_id,
             )
         )
     return result
 
 
-_series_cache: list[SeriesInfo] | None = None
+# Uma entrada de cache por clínica: cada clínica só varre a própria subpasta
+# de uploads (+ sempre o exemplo global), então elas não competem pela mesma
+# entrada nem se invalidam mutuamente à toa.
+_series_cache: dict[str, list[SeriesInfo]] = {}
+_series_cache_lock = threading.Lock()
 
 
-def discover_series() -> list[SeriesInfo]:
-    """Varre assets/pacients (dados de exemplo) e uploads/ (enviados pelo usuário),
-    séries enviadas primeiro (mais recente primeiro), depois as de exemplo em ordem natural.
+def discover_series(clinic_id: str) -> list[SeriesInfo]:
+    """Varre assets/pacients (dado de exemplo, visível a todas as clínicas) e
+    uploads/<clinic_id>/ (envios só dessa clínica), envios primeiro (mais
+    recente primeiro), exemplo depois em ordem natural.
 
-    O resultado fica em cache em memória: sem isso, toda requisição (inclusive
-    cada miniatura de uma série com centenas de imagens) reabria e relia o
-    cabeçalho de TODOS os arquivos DICOM de TODAS as séries só para localizar
-    a série pedida. O cache é invalidado explicitamente após novos uploads."""
-    global _series_cache
-    if _series_cache is None:
-        _series_cache = _discover_series_in(UPLOADS_DIR, is_upload=True) + _discover_series_in(PATIENTS_DIR, is_upload=False)
-    return _series_cache
+    O resultado fica em cache em memória por clínica: sem isso, toda
+    requisição (inclusive cada miniatura de uma série com centenas de
+    imagens) reabria e relia o cabeçalho de todos os arquivos DICOM só para
+    localizar a série pedida. Invalidado explicitamente após upload/expiração."""
+    with _series_cache_lock:
+        cached = _series_cache.get(clinic_id)
+        if cached is not None:
+            return cached
+        result = _discover_series_in(UPLOADS_DIR / clinic_id, is_upload=True, clinic_id=clinic_id) + \
+            _discover_series_in(PATIENTS_DIR, is_upload=False, clinic_id=None)
+        _series_cache[clinic_id] = result
+        return result
 
 
-def invalidate_series_cache() -> None:
-    global _series_cache
-    _series_cache = None
+def invalidate_series_cache(clinic_id: str | None = None) -> None:
+    """clinic_id=None limpa o cache de todas as clínicas (usado pela varredura
+    de expiração, que pode mexer em várias clínicas numa passada só)."""
+    with _series_cache_lock:
+        if clinic_id is None:
+            _series_cache.clear()
+        else:
+            _series_cache.pop(clinic_id, None)
 
 
-def get_series(series_id: str) -> SeriesInfo | None:
-    for series in discover_series():
+def get_series(series_id: str, clinic_id: str) -> SeriesInfo | None:
+    """Só devolve a série se ela for do exemplo global ou pertencer a
+    clinic_id — devolve None (404) pra qualquer outra, mesmo que o
+    series_id exista de verdade em outra clínica, pra não confirmar pra
+    quem tenta que aquele ID existe em outro lugar."""
+    for series in discover_series(clinic_id):
         if series.series_id == series_id:
             return series
     return None

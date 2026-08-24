@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 import pydicom
 import trimesh
+from scipy.ndimage import gaussian_filter
 from skimage import measure
 
 # Limiares de referência em Hounsfield Units (HU) para os presets mais comuns
@@ -137,6 +138,26 @@ def load_dicom_volume(input_dir: str | Path, downsample: int = 1) -> Volume:
     return Volume(data=volume, spacing=(slice_spacing, row_spacing, col_spacing))
 
 
+def smooth_volume(volume: Volume, sigma_mm: float) -> Volume:
+    """Borra levemente o volume HU (Gaussiano) antes do Marching Cubes.
+
+    Ruído quântico de TC (mais visível perto de limiares "moles", como tecido
+    mole ~40 HU, onde muitos voxels vizinhos ficam por um triz de cada lado do
+    limiar) faz o Marching Cubes gerar uma superfície crua cheia de bolhas e
+    espículas minúsculas espalhadas pelo volume inteiro. Isso não é um problema
+    de malha — suavização/decimação de geometria só arredonda a forma de cada
+    bolha, sem juntar ou eliminar as bolhas em si. Borrar o dado ANTES da
+    extração é o que remove esse ruído na origem —
+    prática padrão em ferramentas de reconstrução 3D médica (3D Slicer,
+    ITK-SNAP etc). `sigma_mm` é convertido para voxels por eixo usando o
+    espaçamento físico real, então o efeito é consistente independente da
+    resolução/downsample do volume."""
+    if sigma_mm <= 0:
+        return volume
+    voxel_sigma = tuple(sigma_mm / s for s in volume.spacing)
+    return Volume(data=gaussian_filter(volume.data, sigma=voxel_sigma), spacing=volume.spacing)
+
+
 def extract_isosurface(volume: Volume, level: float, step_size: int = 1) -> trimesh.Trimesh:
     """Roda Marching Cubes sobre o volume HU e retorna uma malha trimesh
     já em coordenadas físicas (milímetros), reorientada para eixos
@@ -205,6 +226,16 @@ def postprocess_mesh(
     para uso web)."""
     mesh = _remove_small_components(mesh, min_component_faces)
 
+    # Suaviza ANTES de decimar, não depois. `_auto_step_size` (ver acima) já
+    # limita a complexidade bruta que sai do Marching Cubes, então suavizar a
+    # malha crua não é mais o gargalo de tempo que já foi (era o motivo da
+    # ordem inversa numa versão anterior). Decimar antes de suavizar tem um
+    # efeito colateral ruim: a decimação por erro quadrático (fast-simplification)
+    # preserva/exagera picos de ruído da malha crua do Marching Cubes em vez de
+    # colapsá-los, virando espículas compridas na malha final — foi isso que
+    # apareceu na reconstrução óssea depois da mudança de ordem. Suavizando
+    # primeiro, o ruído já está removido antes da decimação decidir o que
+    # preservar.
     if smooth_iterations > 0:
         # volume_constraint=False: a correção de volume padrão do trimesh eleva
         # (vol_inicial/vol_novo) a 1/3, o que gera NaN para malhas pequenas ou
@@ -226,6 +257,39 @@ def postprocess_mesh(
     return mesh
 
 
+# Teto de "transições de fronteira" (voxels vizinhos que trocam de lado do
+# limiar) tolerado antes do Marching Cubes rodar em resolução total. É uma
+# aproximação barata (alguns np.diff) do tamanho da isosuperfície que SAIRIA
+# do Marching Cubes, calculável em menos de 1s mesmo pro maior volume de
+# exemplo — bem mais barato que descobrir isso rodando o algoritmo de verdade.
+# Calibrado nas séries de exemplo: o preset "bone" (superfície esparsa, só o
+# esqueleto) fica em ~2,3M nesse volume e roda liso em resolução nativa; já
+# "soft_tissue" (a isosuperfície vira a silhueta do corpo inteiro — uma casca
+# contínua e gigante, ~9x mais transições) travou o processo por completo
+# (minutos girando, memória descontrolada) antes dessa salvaguarda existir.
+_MAX_BOUNDARY_TRANSITIONS = 5_000_000
+_MAX_AUTO_STEP_SIZE = 6
+
+
+def _boundary_transitions(data: np.ndarray, level: float) -> int:
+    mask = data > level
+    return sum(int(np.count_nonzero(np.diff(mask, axis=axis))) for axis in range(3))
+
+
+def _auto_step_size(volume: Volume, level: float, min_step: int) -> int:
+    """Escolhe o menor step_size (a partir de min_step) cuja isosuperfície
+    estimada fica dentro do orçamento de complexidade. Sobe o step (malha mais
+    grosseira, mais rápida) só até onde é preciso — não mexe em nada quando o
+    limiar já é esparso o bastante pra resolução total ser segura."""
+    for step in range(min_step, _MAX_AUTO_STEP_SIZE + 1):
+        strided = volume.data[::step, ::step, ::step]
+        if strided.size < 8:
+            return step
+        if _boundary_transitions(strided, level) <= _MAX_BOUNDARY_TRANSITIONS:
+            return step
+    return _MAX_AUTO_STEP_SIZE
+
+
 def build_mesh_from_series(
     input_dir: str | Path,
     output_path: str | Path,
@@ -235,14 +299,17 @@ def build_mesh_from_series(
     smooth_iterations: int = 5,
     decimate_faces: int | None = 200_000,
     min_component_faces: int = 50,
+    gaussian_sigma_mm: float = 1.0,
 ) -> dict:
     """Roda o pipeline completo e escreve o arquivo de malha em output_path.
     Retorna um pequeno relatório com estatísticas úteis para logging/API."""
     t0 = time.time()
     volume = load_dicom_volume(input_dir, downsample=downsample)
+    volume = smooth_volume(volume, gaussian_sigma_mm)
     t1 = time.time()
 
-    mesh = extract_isosurface(volume, level=level, step_size=step_size)
+    effective_step_size = _auto_step_size(volume, level, min_step=step_size)
+    mesh = extract_isosurface(volume, level=level, step_size=effective_step_size)
     t2 = time.time()
 
     mesh = postprocess_mesh(
@@ -255,7 +322,11 @@ def build_mesh_from_series(
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    mesh.export(output_path)
+    # include_normals=True: sem isso o exportador GLB do trimesh não grava o
+    # atributo NORMAL, e visualizadores que não calculam normais no cliente
+    # (inclusive o GLTFLoader vendorizado aqui) renderizam a malha toda preta,
+    # sem sombreamento algum — parece "sem detalhe" mesmo com a malha correta.
+    mesh.export(output_path, include_normals=True)
     t4 = time.time()
 
     # mesh.volume só é fisicamente correto para malhas fechadas (watertight).
@@ -272,6 +343,7 @@ def build_mesh_from_series(
         "volume_shape": tuple(int(v) for v in volume.data.shape),
         "spacing_mm": volume.spacing,
         "level_hu": level,
+        "step_size": effective_step_size,
         "watertight": watertight,
         "volume_mm3": volume_mm3,
         "volume_cm3": (volume_mm3 / 1000.0) if volume_mm3 is not None else None,
@@ -298,6 +370,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--smooth", type=int, default=5, help="Iterações de suavização laplaciana (0 desativa)")
     parser.add_argument("--decimate", type=int, default=200_000, help="Nº alvo de triângulos após decimação (0 desativa)")
     parser.add_argument("--min-component-faces", type=int, default=50, help="Descarta fragmentos desconectados menores que isso (0 desativa)")
+    parser.add_argument("--gaussian-sigma", type=float, default=1.0, help="Desvio padrão (mm) do borrão Gaussiano no volume antes do Marching Cubes, remove ruído de TC (0 desativa)")
     return parser.parse_args(argv)
 
 
@@ -316,6 +389,7 @@ def main(argv: list[str] | None = None) -> None:
         smooth_iterations=args.smooth,
         decimate_faces=decimate,
         min_component_faces=args.min_component_faces,
+        gaussian_sigma_mm=args.gaussian_sigma,
     )
 
     print(f"Volume: {report['volume_shape']} voxels, espaçamento {report['spacing_mm']} mm")
