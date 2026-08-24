@@ -5,3 +5,4 @@ cache/
 uploads/
 .DS_Store
 .secret_key
+.pytest_cache/
