@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Reconstrução 3D · {{ series.series_description }}{% endblock %}
+{% block content %}
+  <section class="series-header">
+    <div>
+      <a class="back-link" href="{{ url_for('series_view', series_id=series.series_id) }}">&larr; Voltar à galeria</a>
+      <h1>Reconstrução 3D (Marching Cubes) &middot; {{ series.series_description }}</h1>
+      <p class="muted">Isosuperfície extraída do volume calibrado em Hounsfield Units &middot; arraste para girar, scroll para zoom</p>
+    </div>
+    <a class="btn btn-primary" id="download-link" href="#" download>Baixar malha (.glb)</a>
+  </section>
+
+  <section class="mesh-controls" id="mesh-controls">
+    <label>
+      Tecido
+      <select id="preset-select">
+        {% for name, hu in presets.items() %}
+          <option value="{{ name }}">{{ "Osso" if name == "bone" else "Tecido mole" }} (~{{ hu|int }} HU)</option>
+        {% endfor %}
+        <option value="custom">Personalizado</option>
+      </select>
+    </label>
+    <label>
+      Limiar (HU)
+      <input type="number" id="threshold-input" step="10" disabled>
+    </label>
+    <button class="btn btn-secondary" id="apply-btn" type="button">Reconstruir</button>
+    <span class="muted" id="mesh-stats"></span>
+  </section>
+
+  <div id="mesh-canvas" class="volume-canvas">
+    <div id="mesh-loading" class="volume-loading">Gerando malha 3D (Marching Cubes)… pode levar alguns segundos</div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/static/vendor/three/three.module.js",
+      "three/addons/": "/static/vendor/three/addons/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const seriesId = {{ series.series_id | tojson }};
+    const presets = {{ presets | tojson }};
+
+    const container = document.getElementById('mesh-canvas');
+    const loadingEl = document.getElementById('mesh-loading');
+    const statsEl = document.getElementById('mesh-stats');
+    const downloadLink = document.getElementById('download-link');
+    const presetSelect = document.getElementById('preset-select');
+    const thresholdInput = document.getElementById('threshold-input');
+    const applyBtn = document.getElementById('apply-btn');
+
+    const TISSUE_MATERIAL = {
+      bone: { color: 0xe8dcc8, roughness: 0.55, metalness: 0.05 },
+      soft_tissue: { color: 0xc97064, roughness: 0.65, metalness: 0.0 },
+      custom: { color: 0x9fb4c9, roughness: 0.6, metalness: 0.05 },
+    };
+
+    // --- cena, câmera, renderer -------------------------------------------------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f1115);
+
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 10000);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    // --- iluminação: ambiente (hemisfério) + duas direcionais para relevo -------
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x30323a, 1.4));
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
+    keyLight.position.set(1, 1.2, 1);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xaeb8ff, 0.9);
+    fillLight.position.set(-1, -0.4, -0.6);
+    scene.add(fillLight);
+
+    let currentObject = null;
+    const loader = new GLTFLoader();
+
+    function meshUrl(preset, threshold, { download = false } = {}) {
+      const params = new URLSearchParams();
+      if (threshold !== null && threshold !== undefined && threshold !== '') {
+        params.set('threshold', threshold);
+      } else {
+        params.set('preset', preset);
+      }
+      if (download) params.set('download', '1');
+      return `/series/${seriesId}/mesh.glb?${params.toString()}`;
+    }
+
+    function applyTissueMaterial(root, preset) {
+      const opts = TISSUE_MATERIAL[preset] || TISSUE_MATERIAL.custom;
+      const material = new THREE.MeshStandardMaterial(opts);
+      root.traverse((child) => {
+        if (child.isMesh) {
+          child.material = material;
+        }
+      });
+    }
+
+    function frameObject(object) {
+      const box = new THREE.Box3().setFromObject(object);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      object.position.sub(center); // centraliza a geometria na origem (0,0,0)
+
+      const radius = Math.max(size.x, size.y, size.z) * 0.65 || 1;
+      camera.position.set(radius, radius * 0.8, radius);
+      camera.near = radius / 100;
+      camera.far = radius * 50;
+      camera.updateProjectionMatrix();
+      controls.target.set(0, 0, 0);
+      controls.update();
+    }
+
+    async function loadMesh(preset, threshold) {
+      loadingEl.textContent = 'Gerando malha 3D (Marching Cubes)… pode levar alguns segundos';
+      loadingEl.hidden = false;
+      statsEl.textContent = '';
+      applyBtn.disabled = true;
+
+      const url = meshUrl(preset, threshold);
+      downloadLink.href = meshUrl(preset, threshold, { download: true });
+
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          let message = `Erro HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body.error) message = body.error;
+          } catch {
+            // resposta não era JSON; mantém a mensagem genérica
+          }
+          throw new Error(message);
+        }
+        const buffer = await res.arrayBuffer();
+        const gltf = await loader.parseAsync(buffer, '');
+        if (currentObject) scene.remove(currentObject);
+        currentObject = gltf.scene;
+        applyTissueMaterial(currentObject, threshold ? 'custom' : preset);
+        scene.add(currentObject);
+        frameObject(currentObject);
+
+        let triCount = 0;
+        currentObject.traverse((child) => {
+          if (child.isMesh) triCount += child.geometry.index ? child.geometry.index.count / 3 : 0;
+        });
+        statsEl.textContent = `${Math.round(triCount).toLocaleString('pt-BR')} triângulos`;
+        loadingEl.hidden = true;
+      } catch (err) {
+        loadingEl.textContent = 'Falha ao gerar/carregar a malha: ' + err.message;
+        console.error(err);
+      } finally {
+        applyBtn.disabled = false;
+      }
+    }
+
+    presetSelect.addEventListener('change', () => {
+      const isCustom = presetSelect.value === 'custom';
+      thresholdInput.disabled = !isCustom;
+      if (isCustom && !thresholdInput.value) {
+        thresholdInput.value = 40;
+      }
+    });
+
+    applyBtn.addEventListener('click', () => {
+      const preset = presetSelect.value;
+      const threshold = preset === 'custom' ? thresholdInput.value : null;
+      loadMesh(preset, threshold);
+    });
+
+    function onResize() {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+    window.addEventListener('resize', onResize);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    loadMesh('bone', null);
+  </script>
+{% endblock %}

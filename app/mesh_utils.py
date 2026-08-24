@@ -1,0 +1,56 @@
+"""Camada web sobre pipeline.dicom_to_mesh: cacheia malhas .glb geradas por série."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from pipeline.dicom_to_mesh import PRESETS, build_mesh_from_series
+from .dicom_utils import SeriesInfo
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+CACHE_DIR = BASE_DIR / "cache" / "meshes"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Parâmetros padrão calibrados nas séries de exemplo: geram malha em poucos
+# segundos mesmo para a maior série (500+ cortes), sem perda visual relevante.
+DEFAULT_DOWNSAMPLE = 2
+DEFAULT_STEP_SIZE = 2
+DEFAULT_SMOOTH = 5
+DEFAULT_DECIMATE = 200_000
+DEFAULT_MIN_COMPONENT_FACES = 50
+
+
+def _cache_key(series_id: str, level: float, downsample: int, step_size: int) -> str:
+    return f"{series_id}-lvl{level:g}-ds{downsample}-step{step_size}"
+
+
+def get_or_build_mesh(
+    series: SeriesInfo,
+    preset: str | None = "bone",
+    threshold: float | None = None,
+    downsample: int = DEFAULT_DOWNSAMPLE,
+    step_size: int = DEFAULT_STEP_SIZE,
+    force: bool = False,
+) -> Path:
+    if threshold is None:
+        if preset not in PRESETS:
+            raise ValueError(f"preset inválido: {preset!r}. Use um de {sorted(PRESETS)} ou informe threshold.")
+        level = PRESETS[preset]
+    else:
+        level = threshold
+
+    key = _cache_key(series.series_id, level, downsample, step_size)
+    cache_path = CACHE_DIR / f"{key}.glb"
+    if cache_path.exists() and not force:
+        return cache_path
+
+    build_mesh_from_series(
+        input_dir=series.path,
+        output_path=cache_path,
+        level=level,
+        downsample=downsample,
+        step_size=step_size,
+        smooth_iterations=DEFAULT_SMOOTH,
+        decimate_faces=DEFAULT_DECIMATE,
+        min_component_faces=DEFAULT_MIN_COMPONENT_FACES,
+    )
+    return cache_path

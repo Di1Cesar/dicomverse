@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Enviar exame DICOM{% endblock %}
+{% block content %}
+  <section class="patient-card">
+    <div>
+      <a class="back-link" href="{{ url_for('index') }}">&larr; Voltar</a>
+      <h1>Enviar exame DICOM</h1>
+      <p class="muted">
+        Envie um ou mais arquivos <code>.dcm</code>, ou um <code>.zip</code> contendo uma pasta
+        inteira. As séries são detectadas automaticamente pelo identificador de série do próprio
+        arquivo — não é preciso organizar nada antes de enviar.
+      </p>
+    </div>
+  </section>
+
+  {% if error %}
+    <div class="callout-error">{{ error }}</div>
+  {% endif %}
+
+  <form action="{{ url_for('upload_submit') }}" method="post" enctype="multipart/form-data" id="upload-form">
+    <label class="dropzone" id="dropzone" for="file-input">
+      <div class="dropzone-icon">&#8595;</div>
+      <p class="dropzone-title">Arraste arquivos aqui ou clique para escolher</p>
+      <p class="muted">.dcm (vários de uma vez) ou um único .zip</p>
+      <p class="muted" id="file-summary"></p>
+    </label>
+    <input type="file" id="file-input" name="files" multiple accept=".dcm,.zip" hidden>
+
+    <button class="btn btn-primary" type="submit" id="submit-btn" disabled>Enviar e converter</button>
+  </form>
+
+  <script>
+    const dropzone = document.getElementById('dropzone');
+    const input = document.getElementById('file-input');
+    const summary = document.getElementById('file-summary');
+    const submitBtn = document.getElementById('submit-btn');
+    const form = document.getElementById('upload-form');
+
+    function updateSummary(files) {
+      if (!files.length) {
+        summary.textContent = '';
+        submitBtn.disabled = true;
+        return;
+      }
+      const label = files.length === 1 ? files[0].name : `${files.length} arquivos selecionados`;
+      summary.textContent = label;
+      submitBtn.disabled = false;
+    }
+
+    input.addEventListener('change', () => updateSummary(input.files));
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropzone.classList.add('dropzone-active');
+      });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('dropzone-active');
+      });
+    });
+    dropzone.addEventListener('drop', (e) => {
+      const dropped = e.dataTransfer.files;
+      if (dropped.length) {
+        input.files = dropped;
+        updateSummary(dropped);
+      }
+    });
+
+    form.addEventListener('submit', () => {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Enviando e convertendo…';
+    });
+  </script>
+{% endblock %}

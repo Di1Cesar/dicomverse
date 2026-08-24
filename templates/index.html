@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Estudo DICOM{% endblock %}
+{% block content %}
+  <section class="patient-card">
+    <div>
+      <h1>Visualizador DICOM</h1>
+      <p class="muted">Envie um exame seu ou explore o estudo de exemplo abaixo.</p>
+    </div>
+    <a class="btn btn-primary" href="{{ url_for('upload_form') }}">Enviar exame DICOM</a>
+  </section>
+
+  {% if uploaded_series %}
+    <h2 class="section-title">Seus envios</h2>
+    <section class="series-grid">
+      {% for series in uploaded_series %}
+        <a class="series-card" href="{{ url_for('series_view', series_id=series.series_id) }}">
+          <img
+            src="{{ url_for('series_thumb', series_id=series.series_id, index=series.file_count // 2) }}"
+            alt="{{ series.series_description }}"
+            loading="lazy">
+          <div class="series-card-body">
+            <h2>{{ series.series_description }}</h2>
+            <p class="muted">{{ series.patient_name }} &middot; {{ series.modality }} &middot; {{ series.file_count }} imagem(ns)</p>
+            <p class="muted">{{ series.rows }}×{{ series.columns }}px</p>
+          </div>
+        </a>
+      {% endfor %}
+    </section>
+  {% endif %}
+
+  <div class="section-title-row">
+    <h2 class="section-title">Estudo de exemplo</h2>
+    {% if sample_series %}
+      <a class="btn btn-secondary" href="{{ url_for('study_pdf') }}">Baixar PDF do estudo completo</a>
+    {% endif %}
+  </div>
+  <p class="muted" style="margin-top:-8px">
+    {{ patient_name }} &middot; ID: {{ patient_id or "N/A" }}
+    {% if study_date %} &middot; {{ study_date }}{% endif %}
+    {% if study_description %} &middot; {{ study_description }}{% endif %}
+    &middot; {{ sample_series|length }} série(s) &middot; {{ total_images }} imagem(ns)
+  </p>
+
+  <section class="series-grid">
+    {% for series in sample_series %}
+      <a class="series-card" href="{{ url_for('series_view', series_id=series.series_id) }}">
+        <img
+          src="{{ url_for('series_thumb', series_id=series.series_id, index=series.file_count // 2) }}"
+          alt="{{ series.series_description }}"
+          loading="lazy">
+        <div class="series-card-body">
+          <h2>{{ series.series_description }}</h2>
+          <p class="muted">{{ series.series_id }} &middot; {{ series.modality }} &middot; {{ series.file_count }} imagem(ns)</p>
+          <p class="muted">{{ series.rows }}×{{ series.columns }}px</p>
+        </div>
+      </a>
+    {% else %}
+      <p>Nenhuma série DICOM encontrada em <code>assets/pacients</code>.</p>
+    {% endfor %}
+  </section>
+{% endblock %}

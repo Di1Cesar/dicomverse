@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+{% block title %}{{ series.series_description }}{% endblock %}
+{% block content %}
+  <section class="series-header">
+    <div>
+      <a class="back-link" href="{{ url_for('index') }}">&larr; Voltar ao estudo</a>
+      <h1>{{ series.series_description }}</h1>
+      <p class="muted">
+        Paciente: {{ series.patient_name }} &middot; ID: {{ series.patient_id or "N/A" }}
+        &middot; Modalidade: {{ series.modality }} &middot; {{ series.file_count }} imagem(ns)
+        &middot; {{ series.rows }}×{{ series.columns }}px
+      </p>
+    </div>
+    <div class="header-actions">
+      <a class="btn btn-secondary" href="{{ url_for('series_volume_view', series_id=series.series_id) }}">Pilha de cortes em 3D</a>
+      <a class="btn btn-secondary" href="{{ url_for('series_reconstruction_view', series_id=series.series_id) }}">Reconstrução 3D (isosuperfície)</a>
+      <a class="btn btn-primary" href="{{ url_for('series_pdf', series_id=series.series_id) }}">Baixar PDF desta série</a>
+    </div>
+  </section>
+
+  <p class="muted" id="thumb-progress"></p>
+
+  <section class="thumb-grid" id="thumb-grid" data-series="{{ series.series_id }}" data-count="{{ series.file_count }}">
+    {% for i in range(series.file_count) %}
+      <button class="thumb thumb-pending" data-index="{{ i }}">
+        <img data-src="{{ url_for('series_thumb', series_id=series.series_id, index=i) }}" alt="Imagem {{ i + 1 }}">
+        <span>{{ i + 1 }}</span>
+      </button>
+    {% endfor %}
+  </section>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lb-close" id="lb-close" aria-label="Fechar">&times;</button>
+    <button class="lb-nav lb-prev" id="lb-prev" aria-label="Anterior">&#8249;</button>
+    <div class="lb-stage">
+      <div class="lb-cs-element" id="lb-cs-element"></div>
+      <img class="lb-image" id="lb-image" src="" alt="" hidden>
+      <div class="lb-hud" id="lb-hud" hidden>
+        <span id="lb-hud-values">WW — · WL —</span>
+        <button class="lb-hud-reset" id="lb-hud-reset" type="button">Redefinir</button>
+      </div>
+      <p class="lb-hint" id="lb-hint">arraste = brilho/contraste &middot; roda do mouse = navega cortes &middot; botão direito = zoom</p>
+    </div>
+    <button class="lb-nav lb-next" id="lb-next" aria-label="Próxima">&#8250;</button>
+    <div class="lb-caption" id="lb-caption"></div>
+  </div>
+
+  <script type="module">
+    const seriesId = document.getElementById('thumb-grid').dataset.series;
+    const count = parseInt(document.getElementById('thumb-grid').dataset.count, 10);
+    const lightbox = document.getElementById('lightbox');
+    const lbImage = document.getElementById('lb-image');
+    const lbCaption = document.getElementById('lb-caption');
+    const progressEl = document.getElementById('thumb-progress');
+    let current = 0;
+
+    // Lazy-load: só busca a miniatura quando ela chega perto da área visível.
+    // Para séries grandes (ex.: 267 imagens), evita esperar o backend gerar
+    // todas as miniaturas antes de poder ver as primeiras.
+    let loaded = 0;
+    function loadThumb(button) {
+      const img = button.querySelector('img');
+      if (img.dataset.loaded) return;
+      img.dataset.loaded = '1';
+      img.addEventListener('load', onThumbSettled, { once: true });
+      img.addEventListener('error', onThumbSettled, { once: true });
+      img.src = img.dataset.src;
+
+      function onThumbSettled() {
+        button.classList.remove('thumb-pending');
+        loaded += 1;
+        progressEl.textContent = loaded < count ? `${loaded}/${count} miniaturas carregadas` : '';
+      }
+    }
+
+    const thumbObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            loadThumb(entry.target);
+            thumbObserver.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: '600px 0px' },
+    );
+    document.querySelectorAll('.thumb').forEach((btn) => thumbObserver.observe(btn));
+
+    // ---- visualizador de tela cheia via Cornerstone3D --------------------------
+    // WindowLevelTool nativo: arrastar ajusta WW/WL (brilho/contraste) igual ao
+    // MedDream e à maioria dos PACS. StackScrollTool navega os cortes na roda do
+    // mouse. As imagens são carregadas via o esquema padrão 'wadouri:' do
+    // @cornerstonejs/dicom-image-loader oficial, apontando direto para o .dcm
+    // original servido pelo Flask — parsing DICOM, LUT de modalidade e VOI ficam
+    // por conta da própria biblioteca (mesmo pipeline usado em produção por ela).
+    const csElement = document.getElementById('lb-cs-element');
+    const hud = document.getElementById('lb-hud');
+    const hudValues = document.getElementById('lb-hud-values');
+    const hudReset = document.getElementById('lb-hud-reset');
+    const hint = document.getElementById('lb-hint');
+
+    let cs = null; // { core, tools, renderingEngine, viewport, toolGroup }
+    let csReady = false;
+
+    function updateHudFromRange(range) {
+      if (!range) return;
+      const width = Math.round(range.upper - range.lower);
+      const center = Math.round((range.upper + range.lower) / 2);
+      hudValues.textContent = `WW ${width} · WL ${center}`;
+    }
+
+    async function initCornerstone() {
+      const { core, tools, dicomImageLoader } = await import('/static/vendor/cornerstone/cornerstone-bundle.js');
+      await core.init();
+      await tools.init();
+      dicomImageLoader.init();
+
+      const renderingEngine = new core.RenderingEngine('dicomTransformationEngine');
+      const viewportId = 'STACK_VIEWPORT';
+      renderingEngine.enableElement({
+        viewportId,
+        type: core.Enums.ViewportType.STACK,
+        element: csElement,
+        defaultOptions: { background: [0, 0, 0] },
+      });
+      const viewport = renderingEngine.getViewport(viewportId);
+
+      const toolGroup = tools.ToolGroupManager.createToolGroup('dicomTransformationTools');
+      tools.addTool(tools.WindowLevelTool);
+      tools.addTool(tools.StackScrollTool);
+      tools.addTool(tools.ZoomTool);
+      tools.addTool(tools.PanTool);
+      toolGroup.addTool(tools.WindowLevelTool.toolName);
+      toolGroup.addTool(tools.StackScrollTool.toolName);
+      toolGroup.addTool(tools.ZoomTool.toolName);
+      toolGroup.addTool(tools.PanTool.toolName);
+      toolGroup.addViewport(viewportId, 'dicomTransformationEngine');
+
+      toolGroup.setToolActive(tools.WindowLevelTool.toolName, {
+        bindings: [{ mouseButton: tools.Enums.MouseBindings.Primary }],
+      });
+      toolGroup.setToolActive(tools.StackScrollTool.toolName, {
+        bindings: [{ mouseButton: tools.Enums.MouseBindings.Wheel }],
+      });
+      toolGroup.setToolActive(tools.ZoomTool.toolName, {
+        bindings: [{ mouseButton: tools.Enums.MouseBindings.Secondary }],
+      });
+      toolGroup.setToolActive(tools.PanTool.toolName, {
+        bindings: [{ mouseButton: tools.Enums.MouseBindings.Auxiliary }],
+      });
+
+      csElement.addEventListener(core.Enums.Events.VOI_MODIFIED, (evt) => {
+        updateHudFromRange(evt.detail.range);
+      });
+      csElement.addEventListener(core.Enums.Events.STACK_NEW_IMAGE, (evt) => {
+        current = evt.detail.imageIdIndex;
+        lbCaption.textContent = `Imagem ${current + 1} de ${count}`;
+      });
+
+      return { core, tools, renderingEngine, viewport, toolGroup };
+    }
+
+    function imageUrl(index) {
+      return `/series/${seriesId}/image/${index}.png`;
+    }
+
+    function showFallback(index) {
+      csElement.hidden = true;
+      hud.hidden = true;
+      hint.hidden = true;
+      lbImage.hidden = false;
+      lbImage.src = imageUrl(index);
+    }
+
+    const imageIds = Array.from(
+      { length: count },
+      (_, i) => `wadouri:${window.location.origin}/series/${seriesId}/dcm/${i}`,
+    );
+
+    async function openAt(index) {
+      current = index;
+      lbCaption.textContent = `Imagem ${current + 1} de ${count}`;
+      lightbox.hidden = false;
+
+      if (cs === null) {
+        try {
+          cs = await initCornerstone();
+          csReady = true;
+        } catch (err) {
+          console.error('Cornerstone3D indisponível, usando visualizador estático:', err);
+          csReady = false;
+        }
+      }
+
+      if (!csReady) {
+        showFallback(index);
+        return;
+      }
+
+      try {
+        csElement.hidden = false;
+        hud.hidden = false;
+        hint.hidden = false;
+        lbImage.hidden = true;
+        cs.renderingEngine.resize(true, true);
+        await cs.viewport.setStack(imageIds, index);
+        cs.viewport.render();
+        updateHudFromRange(cs.viewport.getProperties().voiRange);
+      } catch (err) {
+        console.error('Falha ao carregar imagem no Cornerstone3D:', err);
+        showFallback(index);
+      }
+    }
+
+    function close() {
+      lightbox.hidden = true;
+    }
+
+    function step(delta) {
+      const index = (current + delta + count) % count;
+      if (csReady && !csElement.hidden) {
+        current = index;
+        lbCaption.textContent = `Imagem ${current + 1} de ${count}`;
+        cs.viewport.setImageIdIndex(index).then(() => {
+          cs.viewport.render();
+          updateHudFromRange(cs.viewport.getProperties().voiRange);
+        });
+      } else {
+        openAt(index);
+      }
+    }
+
+    hudReset.addEventListener('click', () => {
+      if (!csReady) return;
+      cs.viewport.resetProperties();
+      cs.viewport.render();
+      updateHudFromRange(cs.viewport.getProperties().voiRange);
+    });
+
+    window.addEventListener('resize', () => {
+      if (!lightbox.hidden && csReady && !csElement.hidden) {
+        cs.renderingEngine.resize(true, true);
+      }
+    });
+
+    document.querySelectorAll('.thumb').forEach((btn) => {
+      btn.addEventListener('click', () => openAt(parseInt(btn.dataset.index, 10)));
+    });
+
+    document.getElementById('lb-close').addEventListener('click', close);
+    document.getElementById('lb-prev').addEventListener('click', () => step(-1));
+    document.getElementById('lb-next').addEventListener('click', () => step(1));
+    lightbox.addEventListener('click', (e) => {
+      if (e.target === lightbox) close();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (lightbox.hidden) return;
+      if (e.key === 'Escape') close();
+      if (e.key === 'ArrowLeft') step(-1);
+      if (e.key === 'ArrowRight') step(1);
+    });
+  </script>
+{% endblock %}

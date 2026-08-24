@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}3D · {{ series.series_description }}{% endblock %}
+{% block content %}
+  <section class="series-header">
+    <div>
+      <a class="back-link" href="{{ url_for('series_view', series_id=series.series_id) }}">&larr; Voltar à galeria</a>
+      <h1>Visualização 3D &middot; {{ series.series_description }}</h1>
+      <p class="muted">Arraste para girar &middot; scroll para zoom &middot; botão direito para mover</p>
+    </div>
+    <a class="btn btn-primary" href="{{ url_for('series_pdf', series_id=series.series_id) }}">Baixar PDF desta série</a>
+  </section>
+
+  <div id="volume-canvas" data-series="{{ series.series_id }}" class="volume-canvas">
+    <div id="volume-loading" class="volume-loading">Carregando volume…</div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/static/vendor/three/three.module.js",
+      "three/addons/": "/static/vendor/three/addons/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+    const container = document.getElementById('volume-canvas');
+    const loadingEl = document.getElementById('volume-loading');
+    const seriesId = container.dataset.series;
+
+    async function main() {
+      const meta = await fetch(`/series/${seriesId}/volume.json`).then((r) => r.json());
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0f1115);
+
+      const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 5000);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      container.appendChild(renderer.domElement);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+
+      const texture = new THREE.TextureLoader().load(`/series/${seriesId}/atlas.png`, () => {
+        loadingEl.remove();
+      });
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.minFilter = THREE.LinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+
+      const { count, grid_cols, grid_rows, rows, columns, pixel_spacing, slice_spacing } = meta;
+      const width = columns * pixel_spacing[1];
+      const height = rows * pixel_spacing[0];
+      const totalDepth = count * slice_spacing;
+
+      const geometries = [];
+      for (let i = 0; i < count; i++) {
+        const col = i % grid_cols;
+        const row = Math.floor(i / grid_cols);
+        const u0 = col / grid_cols;
+        const u1 = (col + 1) / grid_cols;
+        const v1 = 1 - row / grid_rows;
+        const v0 = 1 - (row + 1) / grid_rows;
+
+        const geo = new THREE.PlaneGeometry(width, height);
+        const uv = geo.attributes.uv;
+        for (let vi = 0; vi < uv.count; vi++) {
+          const u = uv.getX(vi);
+          const v = uv.getY(vi);
+          uv.setXY(vi, u0 + u * (u1 - u0), v0 + v * (v1 - v0));
+        }
+        geo.translate(0, 0, i * slice_spacing - totalDepth / 2);
+        geometries.push(geo);
+      }
+
+      const merged = mergeGeometries(geometries, false);
+      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.rotation.x = -Math.PI / 2;
+      scene.add(mesh);
+
+      const maxDim = Math.max(width, height, totalDepth);
+      camera.position.set(maxDim * 0.9, maxDim * 0.7, maxDim * 0.9);
+      controls.target.set(0, 0, 0);
+      controls.update();
+
+      function onResize() {
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+      window.addEventListener('resize', onResize);
+
+      function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      animate();
+    }
+
+    main().catch((err) => {
+      loadingEl.textContent = 'Falha ao carregar o volume: ' + err.message;
+      console.error(err);
+    });
+  </script>
+{% endblock %}

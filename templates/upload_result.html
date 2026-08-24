@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Exame convertido{% endblock %}
+{% block content %}
+  <section class="patient-card">
+    <div>
+      <a class="back-link" href="{{ url_for('index') }}">&larr; Voltar ao início</a>
+      <h1>
+        {% if created_series %}
+          {{ created_series|length }} série(s) detectada(s)
+        {% else %}
+          Nada para mostrar
+        {% endif %}
+      </h1>
+      <p class="muted">Cada série abaixo já está disponível em todos os formatos do visualizador.</p>
+    </div>
+    <a class="btn btn-secondary" href="{{ url_for('upload_form') }}">Enviar mais arquivos</a>
+  </section>
+
+  <section class="result-grid">
+    {% for series in created_series %}
+      <article class="result-card">
+        <a class="result-thumb" href="{{ url_for('series_view', series_id=series.series_id) }}">
+          <img
+            src="{{ url_for('series_thumb', series_id=series.series_id, index=series.file_count // 2) }}"
+            alt="{{ series.series_description }}"
+            loading="lazy">
+        </a>
+        <div class="result-body">
+          <h2>{{ series.series_description }}</h2>
+          <p class="muted">
+            {{ series.patient_name }} &middot; {{ series.modality }} &middot; {{ series.file_count }} imagem(ns)
+            &middot; {{ series.rows }}×{{ series.columns }}px
+          </p>
+          <div class="result-actions">
+            <a class="btn btn-secondary" href="{{ url_for('series_view', series_id=series.series_id) }}">Galeria</a>
+            <a class="btn btn-secondary" href="{{ url_for('series_pdf', series_id=series.series_id) }}">Baixar PDF</a>
+            <a class="btn btn-secondary" href="{{ url_for('series_volume_view', series_id=series.series_id) }}">Pilha de cortes 3D</a>
+            <a class="btn btn-secondary" href="{{ url_for('series_reconstruction_view', series_id=series.series_id) }}">Reconstrução 3D</a>
+          </div>
+        </div>
+      </article>
+    {% else %}
+      <p>Nenhuma série foi criada a partir do envio.</p>
+    {% endfor %}
+  </section>
+{% endblock %}

@@ -1,0 +1,176 @@
+"""Aplicação web Flask: visualização de séries DICOM e download em PDF."""
+from __future__ import annotations
+
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file
+import io
+
+from pipeline.dicom_to_mesh import PRESETS
+
+from . import dicom_utils, mesh_utils, pdf_utils, upload_utils, volume_utils
+
+
+def create_app() -> Flask:
+    app = Flask(__name__, template_folder="../templates", static_folder="../static")
+    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024  # 1 GiB por requisição de upload
+
+    @app.get("/")
+    def index():
+        all_series = dicom_utils.discover_series()
+        uploaded_series = [s for s in all_series if s.is_upload]
+        sample_series = [s for s in all_series if not s.is_upload]
+
+        study_description = sample_series[0].study_description if sample_series else ""
+        patient_name = sample_series[0].patient_name if sample_series else ""
+        patient_id = sample_series[0].patient_id if sample_series else ""
+        study_date = sample_series[0].study_date if sample_series else ""
+        total_images = sum(s.file_count for s in sample_series)
+        return render_template(
+            "index.html",
+            uploaded_series=uploaded_series,
+            sample_series=sample_series,
+            study_description=study_description,
+            patient_name=patient_name,
+            patient_id=patient_id,
+            study_date=study_date,
+            total_images=total_images,
+        )
+
+    @app.get("/upload")
+    def upload_form():
+        return render_template("upload.html", error=None)
+
+    @app.post("/upload")
+    def upload_submit():
+        files = request.files.getlist("files")
+        try:
+            created_ids = upload_utils.ingest_upload(files)
+        except upload_utils.UploadError as exc:
+            return render_template("upload.html", error=str(exc)), 400
+
+        created_series = [s for sid in created_ids if (s := dicom_utils.get_series(sid)) is not None]
+        return render_template("upload_result.html", created_series=created_series)
+
+    @app.errorhandler(413)
+    def upload_too_large(_exc):
+        return render_template("upload.html", error="Envio grande demais (limite de 1 GiB por vez)."), 413
+
+    @app.get("/series/<series_id>")
+    def series_view(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        return render_template("series.html", series=series)
+
+    @app.get("/series/<series_id>/dcm/<int:index>")
+    def series_dcm(series_id, index):
+        series = dicom_utils.get_series(series_id)
+        if series is None or not (0 <= index < len(series.files)):
+            abort(404)
+        return send_file(series.files[index], mimetype="application/dicom")
+
+    @app.get("/series/<series_id>/image/<int:index>.png")
+    def series_image(series_id, index):
+        series = dicom_utils.get_series(series_id)
+        if series is None or not (0 <= index < len(series.files)):
+            abort(404)
+        data = dicom_utils.get_or_build_png(f"{series_id}/full-{index}", series.files[index])
+        return Response(data, mimetype="image/png")
+
+    @app.get("/series/<series_id>/thumb/<int:index>.png")
+    def series_thumb(series_id, index):
+        series = dicom_utils.get_series(series_id)
+        if series is None or not (0 <= index < len(series.files)):
+            abort(404)
+        data = dicom_utils.get_or_build_png(f"{series_id}/thumb-{index}", series.files[index], max_size=220)
+        return Response(data, mimetype="image/png")
+
+    @app.get("/series/<series_id>/pdf")
+    def series_pdf(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        data = pdf_utils.get_or_build_series_pdf(series)
+        filename = f"{series.series_id}-{series.series_description}.pdf".replace(" ", "_")
+        return send_file(
+            io.BytesIO(data),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=filename,
+        )
+
+    @app.get("/series/<series_id>/3d")
+    def series_volume_view(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        return render_template("volume.html", series=series)
+
+    @app.get("/series/<series_id>/volume.json")
+    def series_volume_meta(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        return jsonify(volume_utils.build_volume_meta(series))
+
+    @app.get("/series/<series_id>/atlas.png")
+    def series_volume_atlas(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        meta = volume_utils.build_volume_meta(series)
+        data = volume_utils.get_or_build_atlas(series, meta)
+        return Response(data, mimetype="image/png")
+
+    @app.get("/series/<series_id>/reconstruction")
+    def series_reconstruction_view(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+        return render_template("mesh.html", series=series, presets=PRESETS)
+
+    @app.get("/series/<series_id>/mesh.glb")
+    def series_mesh(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+
+        preset = request.args.get("preset", "bone")
+        threshold = request.args.get("threshold", type=float)
+        downsample = request.args.get("downsample", default=mesh_utils.DEFAULT_DOWNSAMPLE, type=int)
+        step_size = request.args.get("step", default=mesh_utils.DEFAULT_STEP_SIZE, type=int)
+
+        try:
+            mesh_path = mesh_utils.get_or_build_mesh(
+                series,
+                preset=preset,
+                threshold=threshold,
+                downsample=max(downsample, 1),
+                step_size=max(step_size, 1),
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        label = f"{threshold:g}HU" if threshold is not None else preset
+        return send_file(
+            mesh_path,
+            mimetype="model/gltf-binary",
+            as_attachment=request.args.get("download") == "1",
+            download_name=f"{series.series_id}-{label}.glb",
+        )
+
+    @app.get("/study/pdf")
+    def study_pdf():
+        # Só o estudo de exemplo: misturar séries enviadas de pacientes potencialmente
+        # diferentes num único "PDF do estudo" seria incorreto.
+        sample_series = [s for s in dicom_utils.discover_series() if not s.is_upload]
+        if not sample_series:
+            abort(404)
+        data = pdf_utils.get_or_build_study_pdf(sample_series)
+        return send_file(
+            io.BytesIO(data),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name="estudo-completo.pdf",
+        )
+
+    return app
