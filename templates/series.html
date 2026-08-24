@@ -15,6 +15,16 @@
       <a class="btn btn-secondary" href="{{ url_for('series_volume_view', series_id=series.series_id) }}">Pilha de cortes em 3D</a>
       <a class="btn btn-secondary" href="{{ url_for('series_reconstruction_view', series_id=series.series_id) }}">Reconstrução 3D (isosuperfície)</a>
       <a class="btn btn-primary" href="{{ url_for('series_pdf', series_id=series.series_id) }}">Baixar PDF desta série</a>
+      {% if series.is_upload %}
+        <form
+          method="post"
+          action="{{ url_for('series_delete', series_id=series.series_id) }}"
+          onsubmit="return confirm('Excluir este envio permanentemente? Essa ação não pode ser desfeita.');"
+        >
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-secondary">Excluir envio</button>
+        </form>
+      {% endif %}
     </div>
   </section>
 

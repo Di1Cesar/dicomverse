@@ -1,20 +1,38 @@
 """Aplicação web Flask: visualização de séries DICOM e download em PDF."""
 from __future__ import annotations
 
-from flask import Flask, Response, abort, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file, url_for
+from flask_wtf import CSRFProtect
 import io
+import secrets
+from pathlib import Path
 
 from pipeline.dicom_to_mesh import PRESETS
 
 from . import dicom_utils, mesh_utils, pdf_utils, upload_utils, volume_utils
 
+_SECRET_KEY_FILE = Path(__file__).resolve().parent.parent / ".secret_key"
+
+
+def _load_or_create_secret_key() -> str:
+    """Chave persistida em disco (gitignorada): sem isso, cada restart do
+    servidor invalidaria os CSRF tokens de qualquer formulário aberto."""
+    if _SECRET_KEY_FILE.exists():
+        return _SECRET_KEY_FILE.read_text(encoding="utf-8").strip()
+    key = secrets.token_hex(32)
+    _SECRET_KEY_FILE.write_text(key, encoding="utf-8")
+    return key
+
 
 def create_app() -> Flask:
     app = Flask(__name__, template_folder="../templates", static_folder="../static")
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024  # 1 GiB por requisição de upload
+    app.config["SECRET_KEY"] = _load_or_create_secret_key()
+    CSRFProtect(app)
 
     @app.get("/")
     def index():
+        upload_utils.purge_expired_uploads()
         all_series = dicom_utils.discover_series()
         uploaded_series = [s for s in all_series if s.is_upload]
         sample_series = [s for s in all_series if not s.is_upload]
@@ -37,13 +55,15 @@ def create_app() -> Flask:
 
     @app.get("/upload")
     def upload_form():
+        upload_utils.purge_expired_uploads()
         return render_template("upload.html", error=None)
 
     @app.post("/upload")
     def upload_submit():
         files = request.files.getlist("files")
+        anonymize = "anonymize" in request.form
         try:
-            created_ids = upload_utils.ingest_upload(files)
+            created_ids = upload_utils.ingest_upload(files, anonymize=anonymize)
         except upload_utils.UploadError as exc:
             return render_template("upload.html", error=str(exc)), 400
 
@@ -53,6 +73,14 @@ def create_app() -> Flask:
     @app.errorhandler(413)
     def upload_too_large(_exc):
         return render_template("upload.html", error="Envio grande demais (limite de 1 GiB por vez)."), 413
+
+    @app.post("/series/<series_id>/delete")
+    def series_delete(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None or not series.is_upload:
+            abort(404)
+        upload_utils.delete_upload(series_id)
+        return redirect(url_for("index"))
 
     @app.get("/series/<series_id>")
     def series_view(series_id):

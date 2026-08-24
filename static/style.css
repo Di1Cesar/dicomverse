@@ -142,6 +142,15 @@ main {
 
 #upload-form { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; }
 
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--text);
+  cursor: pointer;
+}
+
 .callout-error {
   border-left: 3px solid #e5484d;
   background: rgba(229, 72, 77, 0.1);
@@ -248,15 +257,43 @@ main {
 }
 
 .series-card {
+  position: relative;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
-  text-decoration: none;
-  color: var(--text);
   transition: transform 0.1s ease, border-color 0.1s ease;
 }
 .series-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+
+.series-card-link {
+  display: block;
+  text-decoration: none;
+  color: var(--text);
+}
+
+.series-card-delete {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin: 0;
+}
+
+.btn-delete {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(15, 17, 21, 0.75);
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.btn-delete:hover { border-color: #e5484d; color: #e5484d; }
 
 .series-card img {
   width: 100%;

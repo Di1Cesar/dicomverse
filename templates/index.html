@@ -13,17 +13,28 @@
     <h2 class="section-title">Seus envios</h2>
     <section class="series-grid">
       {% for series in uploaded_series %}
-        <a class="series-card" href="{{ url_for('series_view', series_id=series.series_id) }}">
-          <img
-            src="{{ url_for('series_thumb', series_id=series.series_id, index=series.file_count // 2) }}"
-            alt="{{ series.series_description }}"
-            loading="lazy">
-          <div class="series-card-body">
-            <h2>{{ series.series_description }}</h2>
-            <p class="muted">{{ series.patient_name }} &middot; {{ series.modality }} &middot; {{ series.file_count }} imagem(ns)</p>
-            <p class="muted">{{ series.rows }}×{{ series.columns }}px</p>
-          </div>
-        </a>
+        <div class="series-card">
+          <a class="series-card-link" href="{{ url_for('series_view', series_id=series.series_id) }}">
+            <img
+              src="{{ url_for('series_thumb', series_id=series.series_id, index=series.file_count // 2) }}"
+              alt="{{ series.series_description }}"
+              loading="lazy">
+            <div class="series-card-body">
+              <h2>{{ series.series_description }}</h2>
+              <p class="muted">{{ series.patient_name }} &middot; {{ series.modality }} &middot; {{ series.file_count }} imagem(ns)</p>
+              <p class="muted">{{ series.rows }}×{{ series.columns }}px</p>
+            </div>
+          </a>
+          <form
+            class="series-card-delete"
+            method="post"
+            action="{{ url_for('series_delete', series_id=series.series_id) }}"
+            onsubmit="return confirm('Excluir este envio permanentemente? Essa ação não pode ser desfeita.');"
+          >
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn-delete" title="Excluir envio" aria-label="Excluir envio">&times;</button>
+          </form>
+        </div>
       {% endfor %}
     </section>
   {% endif %}
