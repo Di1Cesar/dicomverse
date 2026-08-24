@@ -88,8 +88,9 @@
 
     // ---- visualizador de tela cheia via Cornerstone3D --------------------------
     // WindowLevelTool nativo: arrastar ajusta WW/WL (brilho/contraste) igual ao
-    // MedDream e à maioria dos PACS. StackScrollTool navega os cortes na roda do
-    // mouse. As imagens são carregadas via o esquema padrão 'wadouri:' do
+    // MedDream e à maioria dos PACS. Roda do mouse navega os cortes via um
+    // listener manual (ver initCornerstone) em vez do StackScrollTool + wheel
+    // binding do tool group. As imagens são carregadas via o esquema padrão 'wadouri:' do
     // @cornerstonejs/dicom-image-loader oficial, apontando direto para o .dcm
     // original servido pelo Flask — parsing DICOM, LUT de modalidade e VOI ficam
     // por conta da própria biblioteca (mesmo pipeline usado em produção por ela).
@@ -127,11 +128,9 @@
 
       const toolGroup = tools.ToolGroupManager.createToolGroup('dicomTransformationTools');
       tools.addTool(tools.WindowLevelTool);
-      tools.addTool(tools.StackScrollTool);
       tools.addTool(tools.ZoomTool);
       tools.addTool(tools.PanTool);
       toolGroup.addTool(tools.WindowLevelTool.toolName);
-      toolGroup.addTool(tools.StackScrollTool.toolName);
       toolGroup.addTool(tools.ZoomTool.toolName);
       toolGroup.addTool(tools.PanTool.toolName);
       toolGroup.addViewport(viewportId, 'dicomTransformationEngine');
@@ -139,15 +138,24 @@
       toolGroup.setToolActive(tools.WindowLevelTool.toolName, {
         bindings: [{ mouseButton: tools.Enums.MouseBindings.Primary }],
       });
-      toolGroup.setToolActive(tools.StackScrollTool.toolName, {
-        bindings: [{ mouseButton: tools.Enums.MouseBindings.Wheel }],
-      });
       toolGroup.setToolActive(tools.ZoomTool.toolName, {
         bindings: [{ mouseButton: tools.Enums.MouseBindings.Secondary }],
       });
       toolGroup.setToolActive(tools.PanTool.toolName, {
         bindings: [{ mouseButton: tools.Enums.MouseBindings.Auxiliary }],
       });
+
+      // Navegação por corte na roda do mouse: o StackScrollTool nativo
+      // liga o wheel binding a WindowLevelTool.toolName (e não muda de
+      // corte de fato — bindings de wheel do Cornerstone3D resolvem o
+      // "botão" a partir de WheelEvent.buttons, que é 0 sem nenhum botão
+      // pressionado durante o scroll, então nunca casa com o binding
+      // MouseBindings.Wheel). Navega direto pela API do viewport em vez
+      // de depender do tool group para esse gesto.
+      csElement.addEventListener('wheel', (evt) => {
+        evt.preventDefault();
+        step(evt.deltaY > 0 ? 1 : -1);
+      }, { passive: false });
 
       csElement.addEventListener(core.Enums.Events.VOI_MODIFIED, (evt) => {
         updateHudFromRange(evt.detail.range);
