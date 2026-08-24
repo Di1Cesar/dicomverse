@@ -27,13 +27,25 @@ DEFAULT_SMOOTH = 5
 # inicial de colapso de arestas, não pela contagem final mantida), então o
 # ganho de detalhe compensa o arquivo .glb maior.
 DEFAULT_DECIMATE = 2_000_000
-DEFAULT_MIN_COMPONENT_FACES = 150
-# Borrão Gaussiano leve no volume HU antes do Marching Cubes — sem isso,
-# ruído quântico de TC perto de limiares "moles" (tecido mole ~40 HU) vira uma
-# nuvem de bolhas/espículas minúsculas na malha crua que nem suavização nem
-# decimação de geometria conseguem consertar depois (ver
-# pipeline.dicom_to_mesh.smooth_volume).
-DEFAULT_GAUSSIAN_SIGMA_MM = 1.0
+# Medido numa série de exemplo (caixa torácica): a malha bruta ficava com
+# ~1000 componentes desconectados, e a esmagadora maioria era ruído de
+# quantização (centenas de fragmentos com poucas dezenas/centenas de faces
+# cada) — não estrutura óssea real. min_component_faces=150 deixava passar
+# boa parte disso. 1000 corta esse "pó" quase todo (testado: sobra ~1/10 dos
+# componentes) sem arriscar apagar um fragmento ósseo real pequeno — um
+# pedaço de osso grande o bastante pra importar clinicamente (ex.: estilhaço
+# de fratura) tem MUITO mais que 1000 triângulos na resolução nativa.
+DEFAULT_MIN_COMPONENT_FACES = 1000
+# Borrão Gaussiano no volume HU antes do Marching Cubes — sem isso, ruído
+# quântico de TC perto de limiares "moles" vira uma nuvem de bolhas/espículas
+# minúsculas na malha crua que nem suavização nem decimação de geometria
+# conseguem consertar depois (ver pipeline.dicom_to_mesh.smooth_volume).
+# 1.0mm ainda deixava a malha bruta com ~1000 fragmentos; testei até 2.0mm,
+# mas ali a estrutura real começa a se partir (a coluna+costelas, um único
+# componente de 676k faces em 1.0mm, virava 3 pedaços separados em 2.0mm —
+# sinal de estar corroendo conexão óssea real, não só ruído). 1.3mm reduziu
+# a malha bruta de ~1000 pra ~160 componentes sem esse efeito.
+DEFAULT_GAUSSIAN_SIGMA_MM = 1.3
 
 # A cache key não inclui decimate/smooth/min-component/blur diretamente (ia
 # ficar enorme) — em vez disso, esse número entra na key e é só isso que
@@ -44,7 +56,7 @@ DEFAULT_GAUSSIAN_SIGMA_MM = 1.0
 # da mesma key (series_id+level+downsample+step) tinham mudado. Bump este
 # número sempre que DEFAULT_SMOOTH/DEFAULT_DECIMATE/DEFAULT_MIN_COMPONENT_FACES/
 # DEFAULT_GAUSSIAN_SIGMA_MM mudar.
-MESH_QUALITY_VERSION = 2
+MESH_QUALITY_VERSION = 3
 
 
 def _resolve_level(preset: str | None, threshold: float | None) -> float:
@@ -81,29 +93,53 @@ def get_or_build_mesh(
     if cache_path.exists() and not force:
         return cache_path
 
-    report = build_mesh_from_series(
-        input_dir=series.path,
-        output_path=cache_path,
-        level=level,
-        downsample=downsample,
-        step_size=step_size,
-        smooth_iterations=DEFAULT_SMOOTH,
-        decimate_faces=DEFAULT_DECIMATE,
-        min_component_faces=DEFAULT_MIN_COMPONENT_FACES,
-        gaussian_sigma_mm=DEFAULT_GAUSSIAN_SIGMA_MM,
-    )
-    _stats_path(key).write_text(
-        json.dumps(
-            {
-                "vertices": report["vertices"],
-                "faces": report["faces"],
-                "watertight": report["watertight"],
-                "volume_mm3": report["volume_mm3"],
-                "volume_cm3": report["volume_cm3"],
-            }
-        ),
-        encoding="utf-8",
-    )
+    # Exporta pra um arquivo temporário e só troca pro nome final com um
+    # rename atômico no fim. is_mesh_cached()/start_mesh_build() (chamados
+    # pela rota de status que o frontend faz polling) só olham
+    # cache_path.exists() — escrever direto em cache_path deixava uma janela
+    # onde o arquivo já existe no disco mas o export() de uma malha de
+    # dezenas de MB ainda não terminou de gravar; o frontend via "pronto",
+    # buscava o .glb pela metade e o GLTFLoader quebrava no navegador
+    # ("Invalid typed array length"). Um arquivo só aparece pra .exists() no
+    # instante em que já está completo.
+    #
+    # IMPORTANTE: o sufixo temporário tem que vir ANTES da extensão
+    # (`...-q3.tmp.glb`), não depois (`...-q3.glb.tmp`) — trimesh decide o
+    # formato de exportação pela extensão do nome do arquivo, e ".tmp" não é
+    # um formato válido. Isso quebrou a geração de malha inteira (toda
+    # tentativa falhava com "tmp exporter not available" dentro da thread de
+    # background, engolido em silêncio por app/jobs.py — nada nos logs).
+    tmp_path = cache_path.with_name(f"{key}.tmp.glb")
+    tmp_stats_path = _stats_path(key).with_name(f"{key}.tmp.json")
+    try:
+        report = build_mesh_from_series(
+            input_dir=series.path,
+            output_path=tmp_path,
+            level=level,
+            downsample=downsample,
+            step_size=step_size,
+            smooth_iterations=DEFAULT_SMOOTH,
+            decimate_faces=DEFAULT_DECIMATE,
+            min_component_faces=DEFAULT_MIN_COMPONENT_FACES,
+            gaussian_sigma_mm=DEFAULT_GAUSSIAN_SIGMA_MM,
+        )
+        tmp_stats_path.write_text(
+            json.dumps(
+                {
+                    "vertices": report["vertices"],
+                    "faces": report["faces"],
+                    "watertight": report["watertight"],
+                    "volume_mm3": report["volume_mm3"],
+                    "volume_cm3": report["volume_cm3"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        tmp_path.replace(cache_path)
+        tmp_stats_path.replace(_stats_path(key))
+    finally:
+        tmp_path.unlink(missing_ok=True)
+        tmp_stats_path.unlink(missing_ok=True)
     return cache_path
 
 

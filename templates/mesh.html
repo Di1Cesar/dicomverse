@@ -269,7 +269,7 @@
         const stats = await fetchMeshStats(preset, threshold);
         const volumeText = stats && stats.volume_cm3 != null
           ? `${stats.volume_cm3.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} cm³`
-          : 'indisponível (malha não fechada)';
+          : 'indisponível (superfície com partes desconectadas — normal para múltiplos ossos, ex. costelas + coluna)';
         statsEl.textContent = `${triText} · Volume: ${volumeText}`;
       } catch (err) {
         loadingEl.textContent = 'Falha ao gerar/carregar a malha: ' + err.message;

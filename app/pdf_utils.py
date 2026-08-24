@@ -70,12 +70,27 @@ def build_series_pdf(series: SeriesInfo) -> bytes:
     return buf.getvalue()
 
 
+def _write_cache_atomic(cache_path: Path, data: bytes) -> None:
+    """Escreve num arquivo temporário e troca pro nome final com rename
+    atômico — sem isso, is_series_pdf_cached()/is_study_pdf_cached()
+    (checadas pela rota de status que o frontend faz polling) podiam ver o
+    arquivo como "pronto" antes do write_bytes() de um PDF de dezenas de MB
+    terminar de gravar, servindo um download truncado (mesma causa do bug
+    de malha corrompida corrigido em mesh_utils.py)."""
+    tmp_path = cache_path.with_name(cache_path.name + ".tmp")
+    try:
+        tmp_path.write_bytes(data)
+        tmp_path.replace(cache_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def get_or_build_series_pdf(series: SeriesInfo, force: bool = False) -> bytes:
     cache_path = CACHE_DIR / f"{series.series_id}.pdf"
     if cache_path.exists() and not force:
         return cache_path.read_bytes()
     data = build_series_pdf(series)
-    cache_path.write_bytes(data)
+    _write_cache_atomic(cache_path, data)
     return data
 
 
@@ -102,7 +117,7 @@ def get_or_build_study_pdf(all_series: list[SeriesInfo], force: bool = False) ->
     if cache_path.exists() and not force:
         return cache_path.read_bytes()
     data = build_study_pdf(all_series)
-    cache_path.write_bytes(data)
+    _write_cache_atomic(cache_path, data)
     return data
 
 
