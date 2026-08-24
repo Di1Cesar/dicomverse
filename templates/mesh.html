@@ -91,15 +91,31 @@
     let currentObject = null;
     const loader = new GLTFLoader();
 
-    function meshUrl(preset, threshold, { download = false } = {}) {
+    function meshQueryParams(preset, threshold) {
       const params = new URLSearchParams();
       if (threshold !== null && threshold !== undefined && threshold !== '') {
         params.set('threshold', threshold);
       } else {
         params.set('preset', preset);
       }
+      return params;
+    }
+
+    function meshUrl(preset, threshold, { download = false } = {}) {
+      const params = meshQueryParams(preset, threshold);
       if (download) params.set('download', '1');
       return `/series/${seriesId}/mesh.glb?${params.toString()}`;
+    }
+
+    async function fetchMeshStats(preset, threshold) {
+      const params = meshQueryParams(preset, threshold);
+      try {
+        const res = await fetch(`/series/${seriesId}/mesh-stats.json?${params.toString()}`);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
     }
 
     function applyTissueMaterial(root, preset) {
@@ -160,8 +176,15 @@
         currentObject.traverse((child) => {
           if (child.isMesh) triCount += child.geometry.index ? child.geometry.index.count / 3 : 0;
         });
-        statsEl.textContent = `${Math.round(triCount).toLocaleString('pt-BR')} triângulos`;
+        const triText = `${Math.round(triCount).toLocaleString('pt-BR')} triângulos`;
+        statsEl.textContent = triText;
         loadingEl.hidden = true;
+
+        const stats = await fetchMeshStats(preset, threshold);
+        const volumeText = stats && stats.volume_cm3 != null
+          ? `${stats.volume_cm3.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} cm³`
+          : 'indisponível (malha não fechada)';
+        statsEl.textContent = `${triText} · Volume: ${volumeText}`;
       } catch (err) {
         loadingEl.textContent = 'Falha ao gerar/carregar a malha: ' + err.message;
         console.error(err);

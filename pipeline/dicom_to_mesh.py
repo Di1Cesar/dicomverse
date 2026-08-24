@@ -258,6 +258,13 @@ def build_mesh_from_series(
     mesh.export(output_path)
     t4 = time.time()
 
+    # mesh.volume só é fisicamente correto para malhas fechadas (watertight).
+    # Uma superfície que toca a borda do volume HU (comum em recortes de FOV)
+    # gera uma malha aberta — nesse caso não reportamos volume nenhum, em vez
+    # de um número (ex.: via convex hull) que pareceria preciso mas não é.
+    watertight = bool(mesh.is_watertight)
+    volume_mm3 = float(mesh.volume) if watertight else None
+
     return {
         "output": str(output_path),
         "vertices": int(len(mesh.vertices)),
@@ -265,6 +272,9 @@ def build_mesh_from_series(
         "volume_shape": tuple(int(v) for v in volume.data.shape),
         "spacing_mm": volume.spacing,
         "level_hu": level,
+        "watertight": watertight,
+        "volume_mm3": volume_mm3,
+        "volume_cm3": (volume_mm3 / 1000.0) if volume_mm3 is not None else None,
         "timing_s": {
             "load_volume": round(t1 - t0, 2),
             "marching_cubes": round(t2 - t1, 2),
@@ -311,6 +321,10 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Volume: {report['volume_shape']} voxels, espaçamento {report['spacing_mm']} mm")
     print(f"Limiar: {report['level_hu']} HU")
     print(f"Malha: {report['vertices']} vértices, {report['faces']} triângulos")
+    if report["volume_cm3"] is not None:
+        print(f"Volume da malha: {report['volume_cm3']:.1f} cm³")
+    else:
+        print("Volume da malha: indisponível (malha não fechada)")
     print(f"Tempo total: {report['timing_s']['total']}s {report['timing_s']}")
     print(f"Exportado em: {report['output']}")
 

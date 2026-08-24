@@ -158,6 +158,37 @@ def create_app() -> Flask:
             download_name=f"{series.series_id}-{label}.glb",
         )
 
+    @app.get("/series/<series_id>/mesh-stats.json")
+    def series_mesh_stats(series_id):
+        series = dicom_utils.get_series(series_id)
+        if series is None:
+            abort(404)
+
+        preset = request.args.get("preset", "bone")
+        threshold = request.args.get("threshold", type=float)
+        downsample = request.args.get("downsample", default=mesh_utils.DEFAULT_DOWNSAMPLE, type=int)
+        step_size = request.args.get("step", default=mesh_utils.DEFAULT_STEP_SIZE, type=int)
+
+        try:
+            mesh_utils.get_or_build_mesh(
+                series,
+                preset=preset,
+                threshold=threshold,
+                downsample=max(downsample, 1),
+                step_size=max(step_size, 1),
+            )
+            stats = mesh_utils.get_mesh_stats(
+                series,
+                preset=preset,
+                threshold=threshold,
+                downsample=max(downsample, 1),
+                step_size=max(step_size, 1),
+            )
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        return jsonify(stats)
+
     @app.get("/study/pdf")
     def study_pdf():
         # Só o estudo de exemplo: misturar séries enviadas de pacientes potencialmente

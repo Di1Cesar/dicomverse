@@ -39,7 +39,24 @@
         <span id="lb-hud-values">WW — · WL —</span>
         <button class="lb-hud-reset" id="lb-hud-reset" type="button">Redefinir</button>
       </div>
-      <p class="lb-hint" id="lb-hint">arraste = brilho/contraste &middot; roda do mouse = navega cortes &middot; botão direito = zoom</p>
+      <div class="lb-toolbar" id="lb-toolbar" hidden>
+        <div class="lb-toolbar-group" role="group" aria-label="Ferramenta ativa">
+          <button type="button" class="lb-tool-btn is-active" data-tool="WindowLevel">Janela/Nível</button>
+          <button type="button" class="lb-tool-btn" data-tool="Length">Régua</button>
+          <button type="button" class="lb-tool-btn" data-tool="CobbAngle">Ângulo de Cobb</button>
+          <button type="button" class="lb-tool-btn" data-tool="EllipticalROI">ROI elíptica</button>
+          <button type="button" class="lb-tool-btn" data-tool="PlanarFreehandROI">ROI livre</button>
+          <button type="button" class="lb-tool-btn" data-tool="Probe">Sonda HU</button>
+        </div>
+        <div class="lb-toolbar-group" role="group" aria-label="Preset de janelamento">
+          <button type="button" class="lb-tool-btn" data-preset="lung">Pulmão</button>
+          <button type="button" class="lb-tool-btn" data-preset="bone">Osso</button>
+          <button type="button" class="lb-tool-btn" data-preset="mediastinum">Mediastino</button>
+          <button type="button" class="lb-tool-btn" data-preset="brain">Cérebro</button>
+        </div>
+        <button type="button" class="lb-tool-btn" id="lb-clear-annotations">Limpar medições</button>
+      </div>
+      <p class="lb-hint" id="lb-hint">arraste = brilho/contraste &middot; roda do mouse = navega cortes &middot; botão direito = zoom &middot; Delete = apaga medição selecionada</p>
     </div>
     <button class="lb-nav lb-next" id="lb-next" aria-label="Próxima">&#8250;</button>
     <div class="lb-caption" id="lb-caption"></div>
@@ -98,9 +115,10 @@
     const hud = document.getElementById('lb-hud');
     const hudValues = document.getElementById('lb-hud-values');
     const hudReset = document.getElementById('lb-hud-reset');
+    const toolbar = document.getElementById('lb-toolbar');
     const hint = document.getElementById('lb-hint');
 
-    let cs = null; // { core, tools, renderingEngine, viewport, toolGroup }
+    let cs = null; // { core, tools, renderingEngine, viewport, toolGroup, activeTool }
     let csReady = false;
 
     function updateHudFromRange(range) {
@@ -108,6 +126,39 @@
       const width = Math.round(range.upper - range.lower);
       const center = Math.round((range.upper + range.lower) / 2);
       hudValues.textContent = `WW ${width} · WL ${center}`;
+    }
+
+    // Presets radiológicos padrão (WW/WC) para janelamento em um clique.
+    const WINDOW_PRESETS = {
+      lung: { ww: 1500, wc: -600 },
+      bone: { ww: 2000, wc: 500 },
+      mediastinum: { ww: 400, wc: 40 },
+      brain: { ww: 80, wc: 40 },
+    };
+
+    function applyWindowPreset(key) {
+      if (!csReady) return;
+      const preset = WINDOW_PRESETS[key];
+      const half = preset.ww / 2;
+      cs.viewport.setProperties({ voiRange: { lower: preset.wc - half, upper: preset.wc + half } });
+      cs.viewport.render();
+      updateHudFromRange(cs.viewport.getProperties().voiRange);
+    }
+
+    // Troca a ferramenta do botão primário do mouse (Janela/Nível é o padrão;
+    // as demais são ferramentas de medição/ROI do @cornerstonejs/tools, já
+    // adicionadas ao tool group em initCornerstone). Só uma fica ativa por vez,
+    // como um grupo de rádio.
+    function setPrimaryTool(toolName) {
+      if (!csReady || cs.activeTool === toolName) return;
+      cs.toolGroup.setToolPassive(cs.activeTool);
+      cs.toolGroup.setToolActive(toolName, {
+        bindings: [{ mouseButton: cs.tools.Enums.MouseBindings.Primary }],
+      });
+      cs.activeTool = toolName;
+      toolbar.querySelectorAll('[data-tool]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.tool === toolName);
+      });
     }
 
     async function initCornerstone() {
@@ -133,6 +184,18 @@
       toolGroup.addTool(tools.WindowLevelTool.toolName);
       toolGroup.addTool(tools.ZoomTool.toolName);
       toolGroup.addTool(tools.PanTool.toolName);
+
+      // Ferramentas radiológicas de medição/ROI: réguas e ângulos calibrados
+      // pelo PixelSpacing do próprio DICOM, e ROIs com estatística (área,
+      // média e desvio padrão em HU) — tudo nativo do @cornerstonejs/tools,
+      // sem cálculo manual. Ficam "adicionadas" ao tool group mas passivas
+      // até o usuário escolher uma no toolbar (ver setPrimaryTool).
+      [tools.LengthTool, tools.CobbAngleTool, tools.EllipticalROITool, tools.PlanarFreehandROITool, tools.ProbeTool]
+        .forEach((ToolClass) => {
+          tools.addTool(ToolClass);
+          toolGroup.addTool(ToolClass.toolName);
+        });
+
       toolGroup.addViewport(viewportId, 'dicomTransformationEngine');
 
       toolGroup.setToolActive(tools.WindowLevelTool.toolName, {
@@ -165,7 +228,7 @@
         lbCaption.textContent = `Imagem ${current + 1} de ${count}`;
       });
 
-      return { core, tools, renderingEngine, viewport, toolGroup };
+      return { core, tools, renderingEngine, viewport, toolGroup, activeTool: tools.WindowLevelTool.toolName };
     }
 
     function imageUrl(index) {
@@ -175,6 +238,7 @@
     function showFallback(index) {
       csElement.hidden = true;
       hud.hidden = true;
+      toolbar.hidden = true;
       hint.hidden = true;
       lbImage.hidden = false;
       lbImage.src = imageUrl(index);
@@ -208,6 +272,7 @@
       try {
         csElement.hidden = false;
         hud.hidden = false;
+        toolbar.hidden = false;
         hint.hidden = false;
         lbImage.hidden = true;
         cs.renderingEngine.resize(true, true);
@@ -245,6 +310,18 @@
       updateHudFromRange(cs.viewport.getProperties().voiRange);
     });
 
+    toolbar.querySelectorAll('[data-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => setPrimaryTool(btn.dataset.tool));
+    });
+    toolbar.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => applyWindowPreset(btn.dataset.preset));
+    });
+    document.getElementById('lb-clear-annotations').addEventListener('click', () => {
+      if (!csReady) return;
+      cs.tools.annotation.state.removeAllAnnotations();
+      cs.viewport.render();
+    });
+
     window.addEventListener('resize', () => {
       if (!lightbox.hidden && csReady && !csElement.hidden) {
         cs.renderingEngine.resize(true, true);
@@ -266,6 +343,13 @@
       if (e.key === 'Escape') close();
       if (e.key === 'ArrowLeft') step(-1);
       if (e.key === 'ArrowRight') step(1);
+      if (e.key === 'Delete' && csReady) {
+        const selected = cs.tools.annotation.selection.getAnnotationsSelected();
+        if (selected && selected.length) {
+          selected.forEach((uid) => cs.tools.annotation.state.removeAnnotation(uid));
+          cs.viewport.render();
+        }
+      }
     });
   </script>
 {% endblock %}

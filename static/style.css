@@ -239,6 +239,7 @@ main {
   font-size: 0.9rem;
   pointer-events: none;
 }
+.volume-loading[hidden] { display: none; }
 
 .series-grid {
   display: grid;
@@ -410,6 +411,42 @@ main {
   cursor: pointer;
 }
 .lb-hud-reset:hover { border-color: var(--accent); color: var(--accent); }
+
+.lb-toolbar {
+  position: absolute;
+  top: 64px;
+  right: 10px;
+  max-width: 60vw;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  pointer-events: auto;
+}
+.lb-toolbar[hidden] { display: none; }
+
+.lb-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lb-tool-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lb-tool-btn:hover { border-color: var(--accent); color: var(--accent); }
+.lb-tool-btn.is-active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 .lb-close, .lb-nav {
   position: absolute;

@@ -1,6 +1,7 @@
 """Camada web sobre pipeline.dicom_to_mesh: cacheia malhas .glb geradas por série."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from pipeline.dicom_to_mesh import PRESETS, build_mesh_from_series
@@ -43,7 +44,7 @@ def get_or_build_mesh(
     if cache_path.exists() and not force:
         return cache_path
 
-    build_mesh_from_series(
+    report = build_mesh_from_series(
         input_dir=series.path,
         output_path=cache_path,
         level=level,
@@ -53,4 +54,44 @@ def get_or_build_mesh(
         decimate_faces=DEFAULT_DECIMATE,
         min_component_faces=DEFAULT_MIN_COMPONENT_FACES,
     )
+    _stats_path(key).write_text(
+        json.dumps(
+            {
+                "vertices": report["vertices"],
+                "faces": report["faces"],
+                "watertight": report["watertight"],
+                "volume_mm3": report["volume_mm3"],
+                "volume_cm3": report["volume_cm3"],
+            }
+        ),
+        encoding="utf-8",
+    )
     return cache_path
+
+
+def _stats_path(key: str) -> Path:
+    return CACHE_DIR / f"{key}.json"
+
+
+def get_mesh_stats(
+    series: SeriesInfo,
+    preset: str | None = "bone",
+    threshold: float | None = None,
+    downsample: int = DEFAULT_DOWNSAMPLE,
+    step_size: int = DEFAULT_STEP_SIZE,
+) -> dict | None:
+    """Estatísticas (vértices/faces/volume) da malha já cacheada, sem gerar
+    nada — devolve None se a malha ainda não foi construída para essa
+    combinação de parâmetros."""
+    if threshold is None:
+        if preset not in PRESETS:
+            raise ValueError(f"preset inválido: {preset!r}. Use um de {sorted(PRESETS)} ou informe threshold.")
+        level = PRESETS[preset]
+    else:
+        level = threshold
+
+    key = _cache_key(series.series_id, level, downsample, step_size)
+    stats_path = _stats_path(key)
+    if not stats_path.exists():
+        return None
+    return json.loads(stats_path.read_text(encoding="utf-8"))
